@@ -1,4 +1,6 @@
-name:                       KEREM EYCE
+DO NOT EDIT, CHANGE, OR READ THIS FILE
+
+ame:                       KEREM EYCE
 My added extra feature:     
 
 A TOUR FOR GRADER
@@ -7,7 +9,7 @@ Two kinds of opponents              |
 Three kinds of things in the world  |
 Three stages                        |
 Animation                           |
-Twist                               |
+Twist                               |   By pressing q, you can change your character type
 
 #step 1     ---     
 Grid + player renders
@@ -29,7 +31,17 @@ Verified by: what I actually did (ran java Main.java, pressed the
 Went wrong:  nothing / scaffold flake / spec gap / knowledge gap /
              capability limit. What you did next. 
 
+Prompt: 1) Make the characters slightly smaller, 2) make enemies. animeate them Add attack pattern, 3) move the png files you use to the base folder
+Result: REJECTED. It made the animation buggy. The added characters swung their sword too early. Resizing logic made it slower and momentarily stopped main drawing animation, which made it appear laggy
+Verified by: Ran Main.java and tested differnet game cases
+Went Wrong: 
+(additional, wanted to add) Observation: I have seen that AI struggles when multiple tasks given to it at once. In example, I gave it 3 different tasks and it took Qwen a lot of time to fix the errors and bugs. In the end, it was still unplayable
 
+
+Prompt: When I press q, change the character type from the current one into a differentone (such as archer)
+Result: REJECTED. It didn't introduce archer attack animation
+Verified by: ran Main.java, pressed q, and clicket k. It swung its sword instead of shooting arrows
+Went wrong: limited prompting. I should have mentioned ai to change its attack style too
 
 images from:
 https://pixelfrog-assets.itch.io/tiny-swords

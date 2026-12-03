@@ -3,8 +3,10 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * AnimatedSprite class
@@ -18,8 +20,18 @@ import java.util.Map;
  */
 class AnimatedSprite implements Sprite {
 
-    // Named animation sets, each is an array of frames
+    // Named animation sets, each is an array of pre-scaled frames ready for blitting
     private final Map<String, BufferedImage[]> animations = new LinkedHashMap<>();
+    // Mirror of the above, pre-flipped horizontally, so facing-left is a cheap 1:1 blit
+    private final Map<String, BufferedImage[]> flippedAnimations = new LinkedHashMap<>();
+    // Source-frame dimensions (before scaling), used for hitbox calculations
+    private final Map<String, int[]> sourceFrameSizes = new LinkedHashMap<>();
+    // Per-animation hitboxes: animName -> (frameIndex -> {x, y, w, h} in SOURCE frame space)
+    private final Map<String, Map<Integer, int[]>> hitboxes = new LinkedHashMap<>();
+    // Which animation keys should NOT loop (e.g. one-shot attacks)
+    private final Set<String> nonLooping = new HashSet<>();
+    // True while a one-shot attack is playing
+    private boolean attacking = false;
     // Name of the currently playing animation
     private String currentAnimation;
     // Index of the frame being displayed
@@ -74,23 +86,53 @@ class AnimatedSprite implements Sprite {
         }
 
         if (sheet == null) {
-            animations.put(name, new BufferedImage[]{
-                    new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB)});
+            BufferedImage[] blank = new BufferedImage[]{
+                    new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB)};
+            animations.put(name, blank);
+            flippedAnimations.put(name, blank.clone());
             return;
         }
 
         // Tiny Swords frames are square: frame width equals the sheet height.
-        int frameWidth = sheet.getHeight();
-        int numFrames = Math.max(1, sheet.getWidth() / frameWidth);
+        int srcFrameWidth = sheet.getHeight();
+        int srcFrameHeight = sheet.getHeight();
+        int numFrames = Math.max(1, sheet.getWidth() / srcFrameWidth);
+
+        // Pre-scale each frame once at load time to avoid expensive per-frame scaling during rendering.
+        double scaleRatio = (double) displayHeight / srcFrameHeight;
+        int scaledW = Math.max(1, (int) (srcFrameWidth * scaleRatio));
+        int scaledH = Math.max(1, (int) (srcFrameHeight * scaleRatio));
 
         BufferedImage[] frames = new BufferedImage[numFrames];
         for (int i = 0; i < numFrames; i++) {
-            frames[i] = sheet.getSubimage(i * frameWidth, 0, frameWidth, sheet.getHeight());
+            BufferedImage srcFrame = sheet.getSubimage(i * srcFrameWidth, 0, srcFrameWidth, srcFrameHeight);
+            BufferedImage scaledFrame = new BufferedImage(scaledW, scaledH, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g2d = scaledFrame.createGraphics();
+            g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            g2d.drawImage(srcFrame, 0, 0, scaledW, scaledH, null);
+            g2d.dispose();
+            frames[i] = scaledFrame;
         }
         animations.put(name, frames);
+        sourceFrameSizes.put(name, new int[]{srcFrameWidth, srcFrameHeight});
 
-        // Scale relative to the current animation's natural height
-        double scaleRatio = (double) displayHeight / sheet.getHeight();
+        // Pre-flip each frame horizontally (mirror) so left-facing movement is a
+        // plain 1:1 blit at draw time, removing the per-frame translate+scale transform.
+        BufferedImage[] flipped = new BufferedImage[numFrames];
+        for (int i = 0; i < numFrames; i++) {
+            BufferedImage mirrored = new BufferedImage(scaledW, scaledH, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D mg = mirrored.createGraphics();
+            mg.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            mg.translate(scaledW, 0);
+            mg.scale(-1, 1);
+            mg.drawImage(frames[i], 0, 0, null);
+            mg.dispose();
+            flipped[i] = mirrored;
+        }
+        flippedAnimations.put(name, flipped);
+
         this.scale = scaleRatio;
     }
 
@@ -114,11 +156,65 @@ class AnimatedSprite implements Sprite {
      */
     public void setMoving(boolean moving) {
         this.moving = moving;
+        // Do not interrupt an ongoing attack animation with run/idle switching.
+        if (attacking) {
+            return;
+        }
         if (moving && runAnimation != null && animations.containsKey(runAnimation)) {
             setAnimation(runAnimation);
         } else if (!moving && idleAnimation != null && animations.containsKey(idleAnimation)) {
             setAnimation(idleAnimation);
         }
+    }
+
+    /**
+     * Record a hitbox for a specific frame of a named animation. Coordinates are
+     * expressed in the frame's SOURCE pixel space (before scaling / flipping).
+     *
+     * @param animName  The animation this hitbox belongs to.
+     * @param frameIndex Which frame the hitbox applies to.
+     * @param x         Left offset within the source frame.
+     * @param y         Top offset within the source frame.
+     * @param width     Width within the source frame.
+     * @param height    Height within the source frame.
+     */
+    public void addHitbox(String animName, int frameIndex,
+                          int x, int y, int width, int height) {
+        hitboxes.computeIfAbsent(animName, k -> new LinkedHashMap<>())
+                .put(frameIndex, new int[]{x, y, width, height});
+    }
+
+    /**
+     * Mark an animation as one-shot (it plays once and stops instead of looping).
+     *
+     * @param animName The animation key to make non-looping.
+     */
+    public void setNonLooping(String animName) {
+        nonLooping.add(animName);
+    }
+
+    /**
+     * Start a one-shot attack animation if the sprite is not already attacking.
+     *
+     * @param animName The attack animation to play.
+     * @return True if the attack started, false if already attacking or unknown anim.
+     */
+    public boolean attack(String animName) {
+        if (attacking || !animations.containsKey(animName)) {
+            return false;
+        }
+        attacking = true;
+        currentAnimation = animName;
+        currentFrame = 0;
+        frameTick = 0;
+        return true;
+    }
+
+    /**
+     * @return True while a one-shot attack animation is playing.
+     */
+    public boolean isAttacking() {
+        return attacking;
     }
 
     /**
@@ -172,29 +268,36 @@ class AnimatedSprite implements Sprite {
         // Advance animation frame
         frameTick++;
         if (frameTick >= speed) {
-            currentFrame = (currentFrame + 1) % frames.length;
             frameTick = 0;
+            if (currentFrame + 1 < frames.length) {
+                currentFrame++;
+            } else if (nonLooping.contains(currentAnimation)) {
+                // One-shot animation finished: end attack and resume idle/run.
+                attacking = false;
+                setMoving(this.moving);
+                // Refresh frames reference after switching animation.
+                frames = animations.get(currentAnimation);
+                if (frames == null || frames.length == 0) {
+                    return;
+                }
+            } else {
+                currentFrame = 0;
+            }
         }
 
-        // Get current frame image
-        BufferedImage frameImg = frames[currentFrame];
-        int drawW = (int) (frameImg.getWidth() * scale);
-        int drawH = (int) (frameImg.getHeight() * scale);
-
-        Graphics2D g2d = (Graphics2D) g.create();
-        // Crisp pixel-art scaling (no blur)
-        g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-
+        // Frames are pre-scaled AND pre-flipped at load time, so both facing
+        // directions are a single 1:1 integer blit. No per-frame transform or
+        // interpolation hint is needed, which removes the lag while moving.
+        BufferedImage frameImg;
         if (direction == -1) {
-            g2d.translate((int) this.x + drawW, (int) this.y);
-            g2d.scale(-1, 1);
-            g2d.drawImage(frameImg, 0, 0, drawW, drawH, null);
+            BufferedImage[] flipFrames = flippedAnimations.get(currentAnimation);
+            frameImg = (flipFrames != null && currentFrame < flipFrames.length)
+                    ? flipFrames[currentFrame] : frames[currentFrame];
         } else {
-            g2d.drawImage(frameImg, (int) this.x, (int) this.y, drawW, drawH, null);
+            frameImg = frames[currentFrame];
         }
 
-        g2d.dispose();
+        g.drawImage(frameImg, (int) this.x, (int) this.y, null);
     }
 
     @Override
@@ -217,7 +320,8 @@ class AnimatedSprite implements Sprite {
         if (frames == null || frames.length == 0) {
             return 0;
         }
-        return (int) (frames[0].getWidth() * scale);
+        // Frames are pre-scaled, so their actual width is the display width.
+        return frames[0].getWidth();
     }
 
     /**
@@ -230,7 +334,52 @@ class AnimatedSprite implements Sprite {
         if (frames == null || frames.length == 0) {
             return 0;
         }
-        return (int) (frames[0].getHeight() * scale);
+        // Frames are pre-scaled, so their actual height is the display height.
+        return frames[0].getHeight();
+    }
+
+    /**
+     * Compute the world-space hitbox for the current animation frame, accounting
+     * for the sprite's position, scale, and direction (horizontal flip).
+     *
+     * @return The current Rectangle hitbox in panel coordinates, or null if the
+     *         current animation / frame has no hitbox recorded.
+     */
+    public Rectangle getCurrentHitbox() {
+        Map<Integer, int[]> perFrame = hitboxes.get(currentAnimation);
+        if (perFrame == null) {
+            return null;
+        }
+        int[] src = perFrame.get(currentFrame);
+        if (src == null) {
+            return null;
+        }
+
+        // Use the recorded SOURCE frame width (frames themselves are pre-scaled now)
+        // so the horizontal-flip mirroring is computed in source coordinate space.
+        int[] srcSize = sourceFrameSizes.get(currentAnimation);
+        int sourceFrameW = (srcSize != null) ? srcSize[0]
+                : animations.get(currentAnimation)[0].getWidth();
+        double sx = src[0];
+        double sy = src[1];
+        double sw = src[2];
+        double sh = src[3];
+
+        // Apply scaling.
+        double drawX = this.x + sx * scale;
+        double drawY = this.y + sy * scale;
+        double drawW = sw * scale;
+        double drawH = sh * scale;
+
+        // If the sprite is flipped horizontally, mirror the hitbox X around the
+        // sprite's centerline so it lands on the sword side.
+        if (direction == -1) {
+            double flippedXInSprite = (sourceFrameW - sx - sw) * scale;
+            drawX = this.x + flippedXInSprite;
+        }
+
+        return new Rectangle((int) drawX, (int) drawY,
+                (int) Math.max(1, drawW), (int) Math.max(1, drawH));
     }
 
     /**

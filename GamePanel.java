@@ -21,6 +21,9 @@ class GamePanel extends JPanel {
     // A list that contains the sprites to be animated
     private final ArrayList<Sprite> sprites;
 
+    // Enemy sprites that chase and attack the player
+    private final ArrayList<Enemy> enemies = new ArrayList<>();
+
     // The single player-controlled sprite
     private AnimatedSprite player;
 
@@ -30,16 +33,36 @@ class GamePanel extends JPanel {
     // Currently held keys, for smooth multi-direction movement
     private final Set<Integer> pressedKeys = new HashSet<>();
 
+    // True once per K-press, consumed by the update loop to start an attack.
+    // Using a queued flag avoids auto-repeat when K is held down.
+    private boolean attackQueued = false;
+
+    // Toggle debug visualization of the active hitbox rectangle.
+    private boolean showHitbox = true;
+
     public GamePanel(Color color) {
         sprites = new ArrayList<>();
         setFocusable(true);
         setBackground(color);
 
-        // Track WASD (and arrow keys) presses for continuous movement
+        // Track WASD (and arrow keys) presses for continuous movement.
+        // K triggers a one-shot attack; H toggles hitbox debug overlay.
         addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
-                pressedKeys.add(e.getKeyCode());
+                int code = e.getKeyCode();
+                // A code already present in pressedKeys is an OS auto-repeat,
+                // so only react to the very first press of K / H.
+                boolean firstPress = !pressedKeys.contains(code);
+
+                if (firstPress) {
+                    if (code == KeyEvent.VK_K) {
+                        attackQueued = true;
+                    } else if (code == KeyEvent.VK_H) {
+                        showHitbox = !showHitbox;
+                    }
+                }
+                pressedKeys.add(code);
             }
 
             @Override
@@ -51,6 +74,9 @@ class GamePanel extends JPanel {
         // Sets a basic timer that updates the player and calls repaint on a set interval
         new Timer(16, e -> {
             updatePlayer();
+            for (Enemy en : enemies) {
+                en.updateAI(player);
+            }
             repaint();
         }).start();
     }
@@ -66,12 +92,30 @@ class GamePanel extends JPanel {
         this.sprites.add(s);
     }
 
+    // Register an enemy: it is drawn via the sprite list and updated each tick.
+    public void addEnemy(Enemy e) {
+        this.enemies.add(e);
+        this.sprites.add(e);
+    }
+
     /*
      * Moves the player based on held keys and toggles the run/idle animation.
      * Keeps the player inside the visible panel bounds.
      */
     private void updatePlayer() {
         if (player == null) {
+            return;
+        }
+
+        // Consume a queued K-press to start a one-shot attack.
+        if (attackQueued) {
+            attackQueued = false;
+            player.attack("attack");
+        }
+
+        // While the attack is playing, lock movement so the swing reads cleanly.
+        if (player.isAttacking()) {
+            player.setMoving(false);
             return;
         }
 
@@ -148,6 +192,22 @@ class GamePanel extends JPanel {
         // Loop through sprites and call draw on each
         for (Sprite s : sprites) {
             s.draw((Graphics2D) g, s.getX(), s.getY(), getWidth(), getHeight());
+        }
+
+        // Debug overlay: draw the active attack hitbox for the current frame.
+        if (showHitbox && player != null && player.isAttacking()) {
+            Rectangle hb = player.getCurrentHitbox();
+            if (hb != null) {
+                Graphics2D g2d = (Graphics2D) g.create();
+                // Translucent red fill to show the damage region
+                g2d.setColor(new Color(255, 0, 0, 70));
+                g2d.fill(hb);
+                // Solid red border
+                g2d.setColor(Color.RED);
+                g2d.setStroke(new BasicStroke(2f));
+                g2d.draw(hb);
+                g2d.dispose();
+            }
         }
     }
 
