@@ -27,6 +27,13 @@ class GamePanel extends JPanel {
     // The single player-controlled sprite
     private AnimatedSprite player;
 
+    // The scrolling tile-based world; null until setMap is called.
+    private GameMap map;
+
+    // Camera offset (top-left of the viewport, in world pixels). Follows the player.
+    private double camX;
+    private double camY;
+
     // Pixels moved per update tick
     private static final int PLAYER_SPEED = 2;
 
@@ -85,6 +92,12 @@ class GamePanel extends JPanel {
     public void setPlayer(AnimatedSprite p) {
         this.player = p;
         requestFocusInWindow();
+    }
+
+    // Install the scrolling world. Once set, the camera follows the player and the
+    // map's collision grid constrains movement.
+    public void setMap(GameMap m) {
+        this.map = m;
     }
 
     // Method to add sprites to the game panel
@@ -153,16 +166,81 @@ class GamePanel extends JPanel {
             double moveX = (dx / length) * PLAYER_SPEED;
             double moveY = (dy / length) * PLAYER_SPEED;
 
-            player.move(moveX, moveY);
-            clampToBounds();
+            // Apply movement in two passes so sliding along walls still works:
+            // try X first, then Y, rolling back any axis that ends in a blocked tile.
+            // If the player is already standing on a blocked tile (e.g. a bad spawn),
+            // allow movement so it can escape instead of being permanently frozen.
+            boolean wasBlocked = playerBlocked();
+            double beforeX = player.getX();
+            double beforeY = player.getY();
+            player.move(moveX, 0);
+            if (playerBlocked() && !wasBlocked) {
+                player.setPosition(beforeX, player.getY());
+            }
+            player.move(0, moveY);
+            if (playerBlocked() && !wasBlocked) {
+                player.setPosition(player.getX(), beforeY);
+            }
         }
+
+        // Keep the camera centred on the player, clamped to the world edges.
+        updateCamera();
     }
 
     /*
-     * Prevents the player from leaving the panel. Falls back to the default
-     * frame size if the panel has not been laid out yet.
+     * True if the player's "feet" point (centre-bottom of the sprite) lies on a
+     * blocked map tile. When there is no map installed, this never blocks so the
+     * panel still works as a plain flat arena.
+     */
+    private boolean playerBlocked() {
+        if (map == null) {
+            return false;
+        }
+        double fx = player.getX() + player.getScaledWidth() / 2.0;
+        double fy = player.getY() + player.getScaledHeight() * 0.85;
+        return map.isBlocked(fx, fy);
+    }
+
+    /*
+     * Moves the camera so it stays centred on the player, but never pans past the
+     * world boundary. If the world is smaller than the viewport it is centred.
+     */
+    private void updateCamera() {
+        if (map == null || player == null) {
+            return;
+        }
+        int vpW = getWidth() > 0 ? getWidth() : 800;
+        int vpH = getHeight() > 0 ? getHeight() : 600;
+        int worldW = map.getWorldWidth();
+        int worldH = map.getWorldHeight();
+
+        double focusX = player.getX() + player.getScaledWidth() / 2.0;
+        double focusY = player.getY() + player.getScaledHeight() / 2.0;
+
+        double targetX = focusX - vpW / 2.0;
+        double targetY = focusY - vpH / 2.0;
+
+        if (worldW <= vpW) {
+            targetX = (worldW - vpW) / 2.0;
+        } else {
+            targetX = Math.max(0, Math.min(worldW - vpW, targetX));
+        }
+        if (worldH <= vpH) {
+            targetY = (worldH - vpH) / 2.0;
+        } else {
+            targetY = Math.max(0, Math.min(worldH - vpH, targetY));
+        }
+        camX = targetX;
+        camY = targetY;
+    }
+
+    /*
+     * Fallback used when no map is installed: keep the player inside the viewport.
      */
     private void clampToBounds() {
+        if (map != null) {
+            return;
+        }
         int boundsW = getWidth() > 0 ? getWidth() : 800;
         int boundsH = getHeight() > 0 ? getHeight() : 600;
 
@@ -189,26 +267,37 @@ class GamePanel extends JPanel {
     protected void paintComponent(Graphics g) {
         // This super call is required!
         super.paintComponent(g);
-        // Loop through sprites and call draw on each
+
+        // Work in screen space for the background clear, then switch to a camera-
+        // translated context so all world content (map + sprites) pans together.
+        Graphics2D world = (Graphics2D) g.create();
+        world.translate((int) -camX, (int) -camY);
+
+        // Paint the terrain/decor first (it sits behind the characters).
+        if (map != null) {
+            map.draw(world);
+        }
+
+        // Loop through sprites and call draw on each (in world coordinates).
         for (Sprite s : sprites) {
-            s.draw((Graphics2D) g, s.getX(), s.getY(), getWidth(), getHeight());
+            s.draw(world, s.getX(), s.getY(), getWidth(), getHeight());
         }
 
         // Debug overlay: draw the active attack hitbox for the current frame.
         if (showHitbox && player != null && player.isAttacking()) {
             Rectangle hb = player.getCurrentHitbox();
             if (hb != null) {
-                Graphics2D g2d = (Graphics2D) g.create();
                 // Translucent red fill to show the damage region
-                g2d.setColor(new Color(255, 0, 0, 70));
-                g2d.fill(hb);
+                world.setColor(new Color(255, 0, 0, 70));
+                world.fill(hb);
                 // Solid red border
-                g2d.setColor(Color.RED);
-                g2d.setStroke(new BasicStroke(2f));
-                g2d.draw(hb);
-                g2d.dispose();
+                world.setColor(Color.RED);
+                world.setStroke(new BasicStroke(2f));
+                world.draw(hb);
             }
         }
+
+        world.dispose();
     }
 
 }

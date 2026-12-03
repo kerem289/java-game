@@ -31,14 +31,22 @@ public class Main {
             // Initialize GamePanel to be a dark green
             GamePanel panel = new GamePanel(Color.decode("#2f7a30"));
 
+            // Build a tile-based world larger than the 800x600 viewport so the camera
+            // scrolls as the player moves. The map draws its own terrain, so the panel
+            // background color only shows in the (empty) margins.
+            GameMap map = new GameMap(30, 20);
+            panel.setMap(map);
+
             // Display height for all characters (source frames are 192px tall).
             // 96 keeps the sprites crisp while rendering them slightly smaller.
             final int CHAR_HEIGHT = 96;
 
-            // Create the single player-controlled Tiny Swords warrior.
-            // Uses the Blue Warrior sprite sheets (idle + run + attack).
+            // Create the single player-controlled Tiny Swords warrior near the
+            // top-left "base" area, on open grass clear of the buildings. findSpawn
+            // guarantees the requested spot is walkable (and nudges it if not).
+            int[] spawn = map.findSpawn(120, 240, CHAR_HEIGHT, CHAR_HEIGHT);
             AnimatedSprite player = new AnimatedSprite(
-                    "Warrior_Idle.png", "idle", 200, 300, CHAR_HEIGHT);
+                    "Warrior_Idle.png", "idle", spawn[0], spawn[1], CHAR_HEIGHT);
             player.addAnimation("run", "Warrior_Run.png", CHAR_HEIGHT);
             player.addAnimation("attack", "Warrior_Attack1.png", CHAR_HEIGHT);
             // Play "run" while moving, "idle" when standing still
@@ -64,14 +72,18 @@ public class Main {
             // Blue Warrior). Each runs slightly slower than the player so it can be
             // outrun. speed = pixels/tick; attackRange = center-to-center melee
             // distance. The range is tight so a lancer only commits to a thrust once
-            // it is genuinely close (fixes the "swings too early" behavior).
+            // it is genuinely close (fixes the "swings too early" behavior). findSpawn
+            // snaps each desired spot to the nearest walkable grass tile so an enemy
+            // never starts stuck inside the lake or a building.
+            int[] s1 = map.findSpawn(900, 300, CHAR_HEIGHT, CHAR_HEIGHT);
             Enemy e1 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
-                    600, 150, CHAR_HEIGHT, 1.2, 60);
+                    map, s1[0], s1[1], CHAR_HEIGHT, 1.2, 60);
             e1.setSpeed(8);
             panel.addEnemy(e1);
 
+            int[] s2 = map.findSpawn(750, 600, CHAR_HEIGHT, CHAR_HEIGHT);
             Enemy e2 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
-                    650, 450, CHAR_HEIGHT, 1.0, 60);
+                    map, s2[0], s2[1], CHAR_HEIGHT, 1.0, 60);
             e2.setSpeed(8);
             panel.addEnemy(e2);
 

@@ -37,6 +37,11 @@ Verified by: Ran Main.java and tested differnet game cases
 Went Wrong: 
 (additional, wanted to add) Observation: I have seen that AI struggles when multiple tasks given to it at once. In example, I gave it 3 different tasks and it took Qwen a lot of time to fix the errors and bugs. In the end, it was still unplayable
 
+Prompt: Review the code. Then, introduce a game map. You can use assets that are present in current folders.
+Result: REJECTED. AI failed to produce an actual map. There are some houses here and there. Characters also moved on top of the assets
+Verified by: ran Main.java
+Went Wrong: limited prompting. Later, with more detailed prompt, it managed to generate a decent game map.
+
 
 Prompt: When I press q, change the character type from the current one into a differentone (such as archer)
 Result: REJECTED. It didn't introduce archer attack animation

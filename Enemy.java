@@ -11,6 +11,9 @@
  */
 class Enemy extends AnimatedSprite {
 
+    // The world this enemy collides against; may be null for an open arena.
+    private final GameMap map;
+
     // Pixels the enemy moves per update tick while chasing.
     private final double speed;
 
@@ -37,19 +40,21 @@ class Enemy extends AnimatedSprite {
      * @param idlePath  Path to the idle sprite sheet.
      * @param runPath   Path to the run sprite sheet.
      * @param attackPath Path to the (one-shot) attack sprite sheet.
+     * @param map       The world to collide against (may be null).
      * @param x         Starting x position.
      * @param y         Starting y position.
      * @param displayHeight Rendered height; width scales proportionally.
      * @param speed     Chase speed in pixels per tick.
      * @param attackRange Distance at which the enemy begins attacking.
      */
-    public Enemy(String idlePath, String runPath, String attackPath,
+    public Enemy(String idlePath, String runPath, String attackPath, GameMap map,
                  int x, int y, int displayHeight, double speed, double attackRange) {
         super(idlePath, "idle", x, y, displayHeight);
         addAnimation("run", runPath, displayHeight);
         addAnimation("attack", attackPath, displayHeight);
         setStateAnimations("idle", "run");
         setNonLooping("attack");
+        this.map = map;
         this.speed = speed;
         this.attackRange = attackRange;
         // Require the target to stay in range for ~6 ticks (~100ms) before swinging,
@@ -104,7 +109,22 @@ class Enemy extends AnimatedSprite {
             // Chase: normalized direction * speed, facing set by move().
             // Also drop any accumulated lock-on so brief range clips don't trigger.
             double len = (dist == 0) ? 1 : dist;
-            move((dx / len) * speed, (dy / len) * speed);
+            double vx = (dx / len) * speed;
+            double vy = (dy / len) * speed;
+            // Axis-separated movement so an enemy blocked by water/objects slides
+            // along it instead of walking straight through. If it starts on a
+            // blocked tile, allow movement so it can escape rather than freeze.
+            boolean wasBlocked = blocked();
+            double beforeX = getX();
+            double beforeY = getY();
+            move(vx, 0);
+            if (blocked() && !wasBlocked) {
+                setPosition(beforeX, getY());
+            }
+            move(0, vy);
+            if (blocked() && !wasBlocked) {
+                setPosition(getX(), beforeY);
+            }
             setMoving(true);
             rangeTicks = 0;
         } else {
@@ -115,10 +135,25 @@ class Enemy extends AnimatedSprite {
                 // attack() returns false if not actually started, but since we
                 // already checked isAttacking() above, a true here begins the swing.
                 if (attack("attack")) {
-                    rangeTicks = 0;
-                    cooldown = attackCooldown;
+                        rangeTicks = 0;
+                        cooldown = attackCooldown;
+                    }
                 }
             }
         }
+    
+        /**
+         * True if this enemy's feet (centre-bottom of the sprite) stand on a blocked
+         * tile in the world map. Always false when no map is installed.
+         *
+         * @return whether the current position is non-walkable.
+         */
+        private boolean blocked() {
+            if (map == null) {
+                return false;
+            }
+            double fx = getX() + getScaledWidth() / 2.0;
+            double fy = getY() + getScaledHeight() * 0.85;
+            return map.isBlocked(fx, fy);
+        }
     }
-}
