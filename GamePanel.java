@@ -2,6 +2,8 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
@@ -47,6 +49,22 @@ class GamePanel extends JPanel {
     // Toggle debug visualization of the active hitbox rectangle.
     private boolean showHitbox = true;
 
+    // Two high-level screens the panel can show. The game starts on the title
+    // screen and only advances to PLAYING once the user starts (Enter/Space or
+    // clicking the button). This lets the panel present a menu before gameplay.
+    private enum GameState { TITLE, PLAYING }
+    private GameState state = GameState.TITLE;
+
+    // Name of the game, shown large at the top of the title screen.
+    private static final String GAME_NAME = "The Courageous Shall Survive";
+
+    // Bounds of the "Start" button on the title screen, computed each paint so it
+    // stays centred if the panel is resized; also used for click/hover hit-testing.
+    private Rectangle startButton = new Rectangle();
+
+    // Track the mouse position so the Start button can highlight on hover.
+    private Point mousePos = new Point();
+
     public GamePanel(Color color) {
         sprites = new ArrayList<>();
         setFocusable(true);
@@ -58,6 +76,16 @@ class GamePanel extends JPanel {
             @Override
             public void keyPressed(KeyEvent e) {
                 int code = e.getKeyCode();
+
+                // On the title screen, Enter or Space starts the game and swallows
+                // the press so it does not leak into gameplay input.
+                if (state == GameState.TITLE) {
+                    if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
+                        startGame();
+                    }
+                    return;
+                }
+
                 // A code already present in pressedKeys is an OS auto-repeat,
                 // so only react to the very first press of K / H.
                 boolean firstPress = !pressedKeys.contains(code);
@@ -78,14 +106,51 @@ class GamePanel extends JPanel {
             }
         });
 
-        // Sets a basic timer that updates the player and calls repaint on a set interval
+        // Mouse support for the title screen: hovering highlights the Start button
+        // and clicking it (anywhere on the button) starts the game.
+        addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (state == GameState.TITLE && startButton.contains(e.getPoint())) {
+                    startGame();
+                }
+            }
+        });
+        addMouseMotionListener(new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                mousePos = e.getPoint();
+                // Change the cursor to a hand over the button so it reads as clickable.
+                setCursor(startButton.contains(mousePos)
+                        ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                        : Cursor.getDefaultCursor());
+            }
+        });
+
+        // Sets a basic timer that updates the player and calls repaint on a set interval.
+        // Game logic only runs while PLAYING; the title screen just repaints to keep
+        // the hover/blink effects alive.
         new Timer(16, e -> {
-            updatePlayer();
-            for (Enemy en : enemies) {
-                en.updateAI(player);
+            if (state == GameState.PLAYING) {
+                updatePlayer();
+                for (Enemy en : enemies) {
+                    en.updateAI(player);
+                }
             }
             repaint();
         }).start();
+    }
+
+    // Transition from the title screen into gameplay. Clears any held keys so a
+    // key used to start (e.g. Space) does not carry over into movement, and grabs
+    // focus so subsequent WASD/K presses are received.
+    private void startGame() {
+        pressedKeys.clear();
+        attackQueued = false;
+        state = GameState.PLAYING;
+        setCursor(Cursor.getDefaultCursor());
+        requestFocusInWindow();
+        repaint();
     }
 
     // Designate the sprite that responds to WASD input
@@ -263,11 +328,24 @@ class GamePanel extends JPanel {
         player.setPosition(newX, newY);
     }
 
-    // Method that loops through all sprites and draws them every time repaint is called by the timer
+    // Entry point for all rendering. The super call clears the background, then we
+    // branch on the current game state: the title screen draws the menu, otherwise
+    // the normal world/sprites are painted.
     protected void paintComponent(Graphics g) {
         // This super call is required!
         super.paintComponent(g);
 
+        if (state == GameState.TITLE) {
+            paintTitle((Graphics2D) g);
+            return;
+        }
+
+        paintGame(g);
+    }
+
+    // Draws the in-game world: the camera-translated map, sprites, and the optional
+    // hitbox debug overlay.
+    private void paintGame(Graphics g) {
         // Work in screen space for the background clear, then switch to a camera-
         // translated context so all world content (map + sprites) pans together.
         Graphics2D world = (Graphics2D) g.create();
@@ -298,6 +376,104 @@ class GamePanel extends JPanel {
         }
 
         world.dispose();
+    }
+
+    /*
+     * Draws the title screen: the game name, a short goal, the controls, and a
+     * Start button. Everything is centred relative to the current panel size and
+     * laid out proportionally so it stays readable if the window is resized. The
+     * Start button's bounds are stored in startButton for click/hover hit-testing,
+     * and it highlights when the mouse is over it. A gently blinking prompt hints
+     * that Enter/Space also works as a keyboard start.
+     */
+    private void paintTitle(Graphics2D g) {
+        int w = getWidth();
+        int h = getHeight();
+        int cx = w / 2;
+
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        // Dark backdrop so the bright text and button stand out clearly.
+        g.setColor(new Color(15, 23, 30));
+        g.fillRect(0, 0, w, h);
+
+        // ---- Title (game name) ----
+        g.setFont(new Font("SansSerif", Font.BOLD, Math.max(28, w / 18)));
+        String title = GAME_NAME;
+        FontMetrics tfm = g.getFontMetrics();
+        int titleY = (int) (h * 0.24);
+        // Soft drop shadow for a bit of depth.
+        g.setColor(new Color(0, 0, 0, 160));
+        g.drawString(title, cx - tfm.stringWidth(title) / 2 + 2, titleY + 2);
+        g.setColor(new Color(255, 214, 102)); // warm gold
+        g.drawString(title, cx - tfm.stringWidth(title) / 2, titleY);
+
+        // ---- Goal ----
+        g.setFont(new Font("SansSerif", Font.PLAIN, Math.max(14, w / 42)));
+        FontMetrics gf = g.getFontMetrics();
+        String goal = "Goal: survive and defeat the enemy lancers that hunt you down.";
+        int goalY = (int) (h * 0.36);
+        g.setColor(new Color(220, 230, 235));
+        g.drawString(goal, cx - gf.stringWidth(goal) / 2, goalY);
+
+        // ---- Controls ----
+        g.setFont(new Font("Monospaced", Font.PLAIN, Math.max(13, w / 52)));
+        FontMetrics cf = g.getFontMetrics();
+        String[] controls = {
+                "Controls:",
+                "  Move   -  W A S D  /  Arrow Keys",
+                "  Attack -  K",
+                "  Hitbox -  H (toggle debug overlay)",
+        };
+        int ctrlStartY = (int) (h * 0.46);
+        int lineH = cf.getHeight() + 4;
+        int widest = 0;
+        for (String c : controls) {
+            widest = Math.max(widest, cf.stringWidth(c));
+        }
+        int blockLeft = cx - widest / 2;
+        g.setColor(new Color(180, 200, 210));
+        for (int i = 0; i < controls.length; i++) {
+            if (i == 0) {
+                // Header centred
+                g.drawString(controls[i], cx - cf.stringWidth(controls[i]) / 2,
+                        ctrlStartY + i * lineH);
+            } else {
+                g.drawString(controls[i], blockLeft, ctrlStartY + i * lineH);
+            }
+        }
+
+        // ---- Start button ----
+        g.setFont(new Font("SansSerif", Font.BOLD, Math.max(18, w / 34)));
+        FontMetrics bf = g.getFontMetrics();
+        String label = "Start Game";
+        int bw = bf.stringWidth(label) + 60;
+        int bh = bf.getHeight() + 28;
+        int bx = cx - bw / 2;
+        int by = (int) (h * 0.70);
+        startButton.setBounds(bx, by, bw, bh);
+
+        boolean hover = startButton.contains(mousePos);
+        // Rounded button with a fill that lightens on hover, plus a border.
+        g.setColor(hover ? new Color(96, 168, 90) : new Color(60, 132, 64));
+        g.fillRoundRect(bx, by, bw, bh, 18, 18);
+        g.setColor(hover ? new Color(190, 245, 185) : new Color(120, 200, 120));
+        g.setStroke(new BasicStroke(2f));
+        g.drawRoundRect(bx, by, bw, bh, 18, 18);
+        g.setColor(Color.WHITE);
+        g.drawString(label, cx - bf.stringWidth(label) / 2,
+                by + (bh + bf.getAscent() - bf.getDescent()) / 2);
+
+        // ---- Blinking hint ----
+        boolean show = (System.currentTimeMillis() / 600) % 2 == 0;
+        if (show) {
+            g.setFont(new Font("SansSerif", Font.ITALIC, Math.max(12, w / 50)));
+            FontMetrics hf = g.getFontMetrics();
+            String hint = "Press Enter or click Start";
+            g.setColor(new Color(200, 210, 215));
+            g.drawString(hint, cx - hf.stringWidth(hint) / 2, by + bh + 34);
+        }
     }
 
 }

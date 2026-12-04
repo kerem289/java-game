@@ -63,6 +63,15 @@ class GameMap {
 
     private final ArrayList<Deco> decor = new ArrayList<>();
 
+    // Target render heights (in pixels) for each decor type. Images are scaled
+    // uniformly to this height so they don't extend above the world boundary.
+    private static final int TREE_HEIGHT = 120;
+    private static final int ROCK_HEIGHT = 48;
+    private static final int BUSH_HEIGHT = 40;
+    private static final int CASTLE_HEIGHT = 160;
+    private static final int TOWER_HEIGHT = 140;
+    private static final int HOUSE_HEIGHT = 110;
+
     /**
      * Reads a PNG and returns it, printing a stack trace and returning a blank
      * placeholder if the file is missing (keeps the game runnable during development).
@@ -99,13 +108,16 @@ class GameMap {
         this.waterTile = slice(tileset, 8, 7);
         this.waterBg = load("Water_Background.png");
 
-        // Decor sprite sheets are horizontal strips; just use the first (idle) frame.
-        this.tree = firstFrame(load("Tree1.png"));
-        this.rock = load("Rock1.png");
-        this.bush = firstFrame(load("Bush1.png"));
-        this.castle = load("Castle.png");
-        this.tower = load("Tower.png");
-        this.house = load("House1.png");
+        // Decor sprite sheets are horizontal strips; use the first (idle) frame,
+        // then scale every image to a fixed render height. Without this scaling,
+        // large source images (e.g. the 256px tree frame) placed near the top of
+        // the map draw above y=0 and get clipped ("cut-off" trees).
+        this.tree = scaleToHeight(firstFrame(load("Tree1.png")), TREE_HEIGHT);
+        this.rock = scaleToHeight(load("Rock1.png"), ROCK_HEIGHT);
+        this.bush = scaleToHeight(firstFrame(load("Bush1.png")), BUSH_HEIGHT);
+        this.castle = scaleToHeight(load("Castle.png"), CASTLE_HEIGHT);
+        this.tower = scaleToHeight(load("Tower.png"), TOWER_HEIGHT);
+        this.house = scaleToHeight(load("House1.png"), HOUSE_HEIGHT);
 
         buildLayout();
     }
@@ -122,6 +134,24 @@ class GameMap {
         int h = strip.getHeight();
         int w = Math.min(h, strip.getWidth());
         return strip.getSubimage(0, 0, w, h);
+    }
+
+    // Scale an image uniformly so its height equals targetHeight (width adjusts
+    // proportionally). Uses nearest-neighbour to keep the pixel-art style crisp.
+    private static BufferedImage scaleToHeight(BufferedImage src, int targetHeight) {
+        if (src == null || src.getHeight() == targetHeight) {
+            return src;
+        }
+        int targetWidth = Math.max(1, (int) Math.round(
+                (double) src.getWidth() * targetHeight / src.getHeight()));
+        BufferedImage out = new BufferedImage(targetWidth, targetHeight,
+                BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = out.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        g.drawImage(src, 0, 0, targetWidth, targetHeight, null);
+        g.dispose();
+        return out;
     }
 
     /**
