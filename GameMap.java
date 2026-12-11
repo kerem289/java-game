@@ -178,23 +178,6 @@ class GameMap {
             blocked[r][0] = true;
             blocked[r][cols - 1] = true;
         }
-
-        // 3. A rounded lake in the lower-right quadrant, kept away from the edges so
-        //    a grass ring still lets characters walk around it.
-        fillEllipse(cols - 9, rows - 7, 6, 4, true);
-
-        // 4. A small pond near the center for visual interest.
-        fillEllipse(12, 9, 2, 1, true);
-
-        // 5. Buildings in the upper-left "base". Each blocks only its base tile.
-        placeBuilding(castle, 3, 3);
-        placeBuilding(tower, 5, 3);
-        placeBuilding(house, 3, 5);
-
-        // 6. Natural decorations scattered over walkable grass only.
-        scatter(tree, new int[][]{{8, 2}, {10, 5}, {15, 3}, {6, 8}, {9, 11}, {16, 6}, {18, 4}});
-        scatter(rock, new int[][]{{11, 7}, {14, 5}, {7, 6}, {13, 12}});
-        scatter(bush, new int[][]{{6, 5}, {9, 8}, {12, 6}, {5, 9}, {10, 13}, {15, 9}, {8, 11}});
     }
 
     // Mark tiles inside an axis-aligned ellipse as blocked/unblocked.
