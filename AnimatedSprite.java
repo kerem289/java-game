@@ -30,6 +30,11 @@ class AnimatedSprite implements Sprite {
     private final Map<String, Map<Integer, int[]>> hitboxes = new LinkedHashMap<>();
     // Which animation keys should NOT loop (e.g. one-shot attacks)
     private final Set<String> nonLooping = new HashSet<>();
+    // Cache of per-frame opaque-body bounds in the coordinates of the actual
+    // (pre-scaled / pre-flipped) image that gets blitted. Keyed by a string
+    // of animation name + frame index + facing, so combat can use a tight
+    // body rectangle instead of the whole padded sprite frame.
+    private final Map<String, int[]> bodyBounds = new LinkedHashMap<>();
     // True while a one-shot attack is playing
     private boolean attacking = false;
     // Name of the currently playing animation
@@ -426,6 +431,68 @@ class AnimatedSprite implements Sprite {
 
         return new Rectangle((int) drawX, (int) drawY,
                 (int) Math.max(1, drawW), (int) Math.max(1, drawH));
+    }
+
+    /**
+     * Compute the tight world-space body rectangle of the character currently
+     * displayed: the bounding box of all opaque (non-transparent) pixels of the
+     * active frame, translated to the sprite's world position. Sprite sheets pad
+     * the artwork inside a large square frame (e.g. empty ground below the feet),
+     * so the full frame is NOT a fair hitbox — using it lets attacks connect
+     * "through" empty space above or below the visible body.
+     *
+     * The result is cached per animation/frame/facing, so the pixel scan happens
+     * exactly once and every later combat check is a cheap array lookup.
+     *
+     * @return The opaque-body Rectangle in world coordinates, or null if no
+     *         animation is loaded.
+     */
+    public Rectangle getBodyRectangle() {
+        BufferedImage[] frames = animations.get(currentAnimation);
+        if (frames == null || currentFrame >= frames.length) {
+            return null;
+        }
+        BufferedImage[] flipFrames = flippedAnimations.get(currentAnimation);
+        BufferedImage img = (direction == -1 && flipFrames != null
+                && currentFrame < flipFrames.length)
+                ? flipFrames[currentFrame] : frames[currentFrame];
+
+        // Cache key distinguishes normal vs. mirrored frames, whose opaque
+        // bounds differ in x (but not in size).
+        String key = currentAnimation + "#" + currentFrame
+                + (direction == -1 ? "#f" : "#n");
+        int[] bb = bodyBounds.get(key);
+        if (bb == null) {
+            bb = computeOpaqueBounds(img);
+            bodyBounds.put(key, bb);
+        }
+        return new Rectangle((int) x + bb[0], (int) y + bb[1], bb[2], bb[3]);
+    }
+
+    /**
+     * Scan a frame image and return {minX, minY, width, height} of its opaque
+     * pixels (alpha > 32, to ignore faint anti-aliasing fringes). Falls back to
+     * the whole image for a completely transparent frame.
+     */
+    private int[] computeOpaqueBounds(BufferedImage img) {
+        int w = img.getWidth();
+        int h = img.getHeight();
+        int minx = w, miny = h, maxx = -1, maxy = -1;
+        for (int py = 0; py < h; py++) {
+            for (int px = 0; px < w; px++) {
+                if ((img.getRGB(px, py) >>> 24) > 32) {
+                    if (px < minx) { minx = px; }
+                    if (px > maxx) { maxx = px; }
+                    if (py < miny) { miny = py; }
+                    if (py > maxy) { maxy = py; }
+                }
+            }
+        }
+        if (maxx < minx || maxy < miny) {
+            // No opaque pixels (degraded/blank frame): use the full image.
+            return new int[]{0, 0, w, h};
+        }
+        return new int[]{minx, miny, maxx - minx + 1, maxy - miny + 1};
     }
 
     /**

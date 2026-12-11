@@ -555,10 +555,11 @@ class GamePanel extends JPanel {
             Iterator<Enemy> eit = enemies.iterator();
             while (eit.hasNext() && !hit) {
                 Enemy en = eit.next();
-                Rectangle enemyBody = new Rectangle(
-                        (int) en.getX(), (int) en.getY(),
-                        en.getScaledWidth(), en.getScaledHeight());
-                if (b.intersects(enemyBody)) {
+                // Use the tight opaque-body rectangle so the arrow only
+                // connects with the visible character, not the empty frame
+                // padding above/below it.
+                Rectangle enemyBody = en.getBodyRectangle();
+                if (enemyBody != null && b.intersects(enemyBody)) {
                     // Single blow kills the enemy.
                     eit.remove();
                     sprites.remove(en);
@@ -589,12 +590,11 @@ class GamePanel extends JPanel {
                 Iterator<Enemy> it = enemies.iterator();
                 while (it.hasNext()) {
                     Enemy en = it.next();
-                    // Enemy body rectangle in world space.
-                    Rectangle enemyBody = new Rectangle(
-                            (int) en.getX(), (int) en.getY(),
-                            en.getScaledWidth(), en.getScaledHeight());
-                    if (playerHit.intersects(enemyBody.getX(), enemyBody.getY(),
-                            enemyBody.getWidth(), enemyBody.getHeight())) {
+                    // Tight opaque-body rectangle in world space, so a swing
+                    // only kills the enemy when it truly overlaps the visible
+                    // body (not the padded sprite frame above/below it).
+                    Rectangle enemyBody = en.getBodyRectangle();
+                    if (enemyBody != null && playerHit.intersects(enemyBody)) {
                         // Single blow kills the enemy.
                         it.remove();
                         sprites.remove(en);
@@ -610,27 +610,24 @@ class GamePanel extends JPanel {
         // the player a fair window to strike the enemy first. We still require the
         // enemy to remain overlapping the player at the moment the blow connects.
         if (player != null && invincibilityTicks <= 0) {
-            Rectangle playerBody = new Rectangle(
-                    (int) player.getX(), (int) player.getY(),
-                    player.getScaledWidth(), player.getScaledHeight());
-
-            for (Enemy en : enemies) {
-                // tryLandHit returns true at most once per swing, and only after the
-                // wind-up delay has elapsed, so there is no instant contact damage.
-                if (!en.tryLandHit()) {
-                    continue;
-                }
-                Rectangle enemyBody = new Rectangle(
-                        (int) en.getX(), (int) en.getY(),
-                        en.getScaledWidth(), en.getScaledHeight());
-                if (enemyBody.intersects(playerBody.getX(), playerBody.getY(),
-                        playerBody.getWidth(), playerBody.getHeight())) {
-                    playerHealth--;
-                    invincibilityTicks = INVINCIBILITY_DURATION;
-                    if (playerHealth <= 0) {
-                        state = GameState.GAME_OVER;
+            Rectangle playerBody = player.getBodyRectangle();
+            if (playerBody != null) {
+                for (Enemy en : enemies) {
+                    // tryLandHit returns true at most once per swing, and only
+                    // after the wind-up delay has elapsed, so there is no
+                    // instant contact damage.
+                    if (!en.tryLandHit()) {
+                        continue;
                     }
-                    break; // Only take one hit per tick.
+                    Rectangle enemyBody = en.getBodyRectangle();
+                    if (enemyBody != null && enemyBody.intersects(playerBody)) {
+                        playerHealth--;
+                        invincibilityTicks = INVINCIBILITY_DURATION;
+                        if (playerHealth <= 0) {
+                            state = GameState.GAME_OVER;
+                        }
+                        break; // Only take one hit per tick.
+                    }
                 }
             }
         }
