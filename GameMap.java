@@ -247,19 +247,28 @@ class GameMap {
     // collision box. They keep the box on the character's body rather than the
     // tips of its hair or outstretched arms (the art frames have transparent
     // margins), while still blocking well before the body overlaps a wall tile.
+    //
+    // The Tiny Swords frames carry a transparent band above the head and,
+    // importantly, below the feet. If the box is not inset on the bottom, its
+    // lower edge sits ~28px beneath the visible feet, so a character moving DOWN
+    // into a wall ("approaching from the top") is stopped while its feet are still
+    // a full tile above the wall. BOX_INSET_BOTTOM pulls the box's bottom edge up
+    // to the visible feet line so the feet rest exactly at the wall's base.
     private static final double BOX_INSET_X = 0.20;
     private static final double BOX_INSET_TOP = 0.15;
+    private static final double BOX_INSET_BOTTOM = 0.29;
 
     /**
      * True if a sprite of the given size, positioned with its top-left at
      * (spriteX, spriteY), has any part of its body overlapping a blocked tile.
      *
-     * <p>Collision now tests the sprite's FULL body box (slightly inset) against
-     * every tile it overlaps, instead of a single "feet" line. This makes walls
-     * solid from all four directions: a character approaching a wall from below
-     * is stopped before its body reaches the wall tile, and can no longer end up
-     * rendered "on top of" a wall, since any overlap of the body box with a
-     * blocked tile counts as blocked.
+     * <p>Collision tests the sprite's body box (inset top AND bottom to match the
+     * visible head/feet of the art) against every tile it overlaps. This keeps
+     * walls solid from all four directions while resting the character's feet
+     * exactly at a wall's base: a character approaching from below is stopped by
+     * the box top, and one approaching from the top (moving down) is stopped by
+     * the box bottom, which now aligns with the visible feet instead of the
+     * transparent frame margin.
      *
      * @param spriteX Sprite top-left x in world pixels.
      * @param spriteY Sprite top-left y in world pixels.
@@ -272,7 +281,7 @@ class GameMap {
         double left = spriteX + Math.max(1.0, w * BOX_INSET_X);
         double right = spriteX + w - Math.max(1.0, w * BOX_INSET_X);
         double top = spriteY + Math.max(1.0, h * BOX_INSET_TOP);
-        double bottom = spriteY + h; // the feet must stay clear of the wall
+        double bottom = spriteY + h - Math.max(1.0, h * BOX_INSET_BOTTOM); // the visible feet
 
         // Scan every tile the box touches. The tiny epsilon keeps a box that
         // merely touches a tile edge (0px overlap) from counting against that tile.
@@ -311,10 +320,11 @@ class GameMap {
      * @return An int[]{x, y} top-left position whose feet land on open grass.
      */
     public int[] findSpawn(int desiredX, int desiredY, int w, int h) {
-        // Match GamePanel's feet convention: collision point is the horizontal center
-        // at 85% of the sprite height.
+        // Match the body-box feet convention used by isBodyBlocked: the visible feet
+        // sit at the box bottom (spriteY + h - bottomInset), horizontally centred.
+        double feetY = desiredY + h - Math.max(1.0, h * BOX_INSET_BOTTOM);
         int footCol = (int) Math.floor((desiredX + w / 2.0) / TILE);
-        int footRow = (int) Math.floor((desiredY + h * 0.85) / TILE);
+        int footRow = (int) Math.floor(feetY / TILE);
         for (int radius = 0; radius < Math.max(cols, rows); radius++) {
             for (int dr = -radius; dr <= radius; dr++) {
                 for (int dc = -radius; dc <= radius; dc++) {
@@ -328,7 +338,11 @@ class GameMap {
                     }
                     if (!blocked[r][c]) {
                         int x = c * TILE + (TILE - w) / 2;
-                        int y = r * TILE + TILE - h - 2;
+                        // Rest the visible feet at the base of the standing tile r,
+                        // keeping the box bottom just inside tile r (1px above its base)
+                        // so it never pokes into the tile below and read as blocked.
+                        double feetFromTop = h - Math.max(1.0, h * BOX_INSET_BOTTOM);
+                        int y = (int) Math.floor((r + 1) * TILE - 1 - feetFromTop);
                         return new int[]{Math.max(TILE, x), Math.max(TILE, y)};
                     }
                 }
