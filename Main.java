@@ -31,10 +31,11 @@ public class Main {
             // Initialize GamePanel to be a dark green
             GamePanel panel = new GamePanel(Color.decode("#2f7a30"));
 
-            // Build a tile-based world larger than the 800x600 viewport so the camera
-            // scrolls as the player moves. The map draws its own terrain, so the panel
-            // background color only shows in the (empty) margins.
-            GameMap map = new GameMap(30, 20);
+            // Build a tile-based world slightly larger than the 800x600 viewport so
+            // the camera scrolls as the player moves. 20x15 tiles = 960x720 px. The map
+            // draws its own terrain, so the panel background color only shows in the
+            // (empty) margins.
+            GameMap map = new GameMap(20, 15);
             panel.setMap(map);
 
             // Display height for all characters (source frames are 192px tall).
@@ -75,13 +76,13 @@ public class Main {
             // it is genuinely close (fixes the "swings too early" behavior). findSpawn
             // snaps each desired spot to the nearest walkable grass tile so an enemy
             // never starts stuck inside the lake or a building.
-            int[] s1 = map.findSpawn(900, 300, CHAR_HEIGHT, CHAR_HEIGHT);
+            int[] s1 = map.findSpawn(600, 225, CHAR_HEIGHT, CHAR_HEIGHT);
             Enemy e1 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
                     map, s1[0], s1[1], CHAR_HEIGHT, 1.2, 60);
             e1.setSpeed(8);
             panel.addEnemy(e1);
 
-            int[] s2 = map.findSpawn(750, 600, CHAR_HEIGHT, CHAR_HEIGHT);
+            int[] s2 = map.findSpawn(500, 450, CHAR_HEIGHT, CHAR_HEIGHT);
             Enemy e2 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
                     map, s2[0], s2[1], CHAR_HEIGHT, 1.0, 60);
             e2.setSpeed(8);
