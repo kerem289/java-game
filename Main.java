@@ -38,9 +38,18 @@ public class Main {
             GameMap map = new GameMap(20, 15);
             panel.setMap(map);
 
-            // Display height for all characters (source frames are 192px tall).
+            // Display height for the player (source frames are 192px tall).
             // 96 keeps the sprites crisp while rendering them slightly smaller.
             final int CHAR_HEIGHT = 96;
+
+            // Display height for enemies, rendered a bit larger than the player
+            // so they feel threatening on screen. 112 is ~17 % bigger than 96.
+            // All collision / hitbox code (getBodyRectangle, isBodyBlocked,
+            // getAttackReachBox base box, updateAI centres) derives its size
+            // from the sprite's scaled dimensions, so bumping this one number
+            // automatically grows the enemy's walkable footprint, arrow target,
+            // melee target, and the base of its attack reach box.
+            final int ENEMY_HEIGHT = 112;
 
             // Create the single player-controlled Tiny Swords warrior near the
             // top-left "base" area, on open grass clear of the buildings. findSpawn
@@ -92,15 +101,18 @@ public class Main {
             // it is genuinely close (fixes the "swings too early" behavior). findSpawn
             // snaps each desired spot to the nearest walkable grass tile so an enemy
             // never starts stuck inside the lake or a building.
-            int[] s1 = map.findSpawn(600, 225, CHAR_HEIGHT, CHAR_HEIGHT);
+            // findSpawn uses the enemy's display height so the walkable-tile
+            // check matches the sprite's real footprint.
+            int[] s1 = map.findSpawn(600, 225, ENEMY_HEIGHT, ENEMY_HEIGHT);
+            // attackRange 72 scales with the bigger body (was 60 at height 96).
             Enemy e1 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
-                    map, s1[0], s1[1], CHAR_HEIGHT, 1.2, 60);
+                    map, s1[0], s1[1], ENEMY_HEIGHT, 1.2, 72);
             e1.setSpeed(8);
             panel.addEnemy(e1);
 
-            int[] s2 = map.findSpawn(500, 450, CHAR_HEIGHT, CHAR_HEIGHT);
+            int[] s2 = map.findSpawn(500, 450, ENEMY_HEIGHT, ENEMY_HEIGHT);
             Enemy e2 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
-                    map, s2[0], s2[1], CHAR_HEIGHT, 1.0, 60);
+                    map, s2[0], s2[1], ENEMY_HEIGHT, 1.0, 72);
             e2.setSpeed(8);
             panel.addEnemy(e2);
 
