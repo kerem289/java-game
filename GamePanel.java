@@ -34,8 +34,15 @@ class GamePanel extends JPanel {
     // its spawn and rebuild the active lists without losing references.
     private final ArrayList<Enemy> allEnemies = new ArrayList<>();
 
-    // The single player-controlled sprite
+    // The single player-controlled sprite (the one currently on screen).
     private AnimatedSprite player;
+
+    // Alternate character the player can swap into with Q (and back).
+    // When set, pressing Q toggles between "player" and this sprite.
+    private AnimatedSprite altPlayer;
+
+    // The original character, so a restart always begins with it.
+    private AnimatedSprite originalPlayer;
 
     // Player's initial spawn position, captured in setPlayer, used to reset on restart.
     private double playerSpawnX;
@@ -115,7 +122,7 @@ class GamePanel extends JPanel {
                 }
 
                 // A code already present in pressedKeys is an OS auto-repeat,
-                // so only react to the very first press of K / H.
+                // so only react to the very first press of K / H / Q.
                 boolean firstPress = !pressedKeys.contains(code);
 
                 if (firstPress) {
@@ -123,6 +130,8 @@ class GamePanel extends JPanel {
                         attackQueued = true;
                     } else if (code == KeyEvent.VK_H) {
                         showHitbox = !showHitbox;
+                    } else if (code == KeyEvent.VK_Q) {
+                        switchCharacter();
                     }
                 }
                 pressedKeys.add(code);
@@ -179,11 +188,24 @@ class GamePanel extends JPanel {
         playerHealth = MAX_HEALTH;
         invincibilityTicks = 0;
 
-        // Reset the player to its initial spawn and clear any mid-swing attack state.
+        // A new run always starts with the original character.
+        if (originalPlayer != null) {
+            player = originalPlayer;
+        }
+
+        // Reset the player (and the alternate, if any) to their initial spawn
+        // and clear any mid-swing attack state.
         if (player != null) {
             player.setPosition(playerSpawnX, playerSpawnY);
             player.setDirection(1);
+            player.setMoving(false);
             player.resetAnimationState();
+        }
+        if (altPlayer != null && altPlayer != player) {
+            altPlayer.setPosition(playerSpawnX, playerSpawnY);
+            altPlayer.setDirection(1);
+            altPlayer.setMoving(false);
+            altPlayer.resetAnimationState();
         }
 
         // Full enemy reset: return every enemy to its spawn and rebuild the active
@@ -213,9 +235,83 @@ class GamePanel extends JPanel {
     // a restart can return it to its starting position.
     public void setPlayer(AnimatedSprite p) {
         this.player = p;
+        this.originalPlayer = p;
         this.playerSpawnX = p.getX();
         this.playerSpawnY = p.getY();
         requestFocusInWindow();
+    }
+
+    /*
+     * Register the alternate character used by the Q key. It is parked at the
+     * main player's spawn but is NOT added to the sprite list, so only one
+     * character exists in the world at a time. It enters the list only when Q
+     * swaps it in (see switchCharacter).
+     */
+    public void setAltPlayer(AnimatedSprite alt) {
+        this.altPlayer = alt;
+        if (player != null) {
+            alt.setPosition(player.getX(), player.getY());
+        }
+    }
+
+    /*
+     * Toggle between the main player and the alternate character (Q key).
+     * The incoming character inherits the outgoing one's position, facing,
+     * movement state, and health context, so the game continues seamlessly.
+     * Only active while PLAYING, and ignored if the outgoing character is
+     * mid-attack so a swing is never cut short.
+     */
+    private void switchCharacter() {
+        if (state != GameState.PLAYING || altPlayer == null || player == null) {
+            return;
+        }
+        if (player.isAttacking()) {
+            return; // Don't interrupt an in-progress swing.
+        }
+
+        AnimatedSprite outgoing = player;
+        // Coming from the original character -> go to the alternate;
+        // coming from the alternate -> go back to the original.
+        AnimatedSprite incoming = (outgoing == originalPlayer) ? altPlayer : originalPlayer;
+        if (incoming == null || incoming == outgoing) {
+            return;
+        }
+
+        // Carry the current position and facing over to the new character.
+        incoming.setPosition(outgoing.getX(), outgoing.getY());
+        incoming.setDirection(outgoing.getDirection());
+
+        // Swap references, and swap them inside the sprite list too so that
+        // exactly one of the two characters is present in the world.
+        player = incoming;
+        int idx = sprites.indexOf(outgoing);
+        if (idx >= 0) {
+            sprites.set(idx, incoming);
+        } else {
+            sprites.add(incoming);
+        }
+
+        // Re-sync movement: if keys are still held, the new sprite should run;
+        // otherwise it returns to idle.
+        boolean stillMoving = pressedKeys.contains(KeyEvent.VK_A)
+                || pressedKeys.contains(KeyEvent.VK_D)
+                || pressedKeys.contains(KeyEvent.VK_W)
+                || pressedKeys.contains(KeyEvent.VK_S)
+                || pressedKeys.contains(KeyEvent.VK_LEFT)
+                || pressedKeys.contains(KeyEvent.VK_RIGHT)
+                || pressedKeys.contains(KeyEvent.VK_UP)
+                || pressedKeys.contains(KeyEvent.VK_DOWN);
+        incoming.setMoving(stillMoving);
+        if (!stillMoving) {
+            incoming.resetAnimationState();
+        }
+
+        // Reset the outgoing character's state. It is no longer in the sprite
+        // list, so it is not drawn until Q switches it back in.
+        outgoing.setMoving(false);
+        outgoing.resetAnimationState();
+
+        updateCamera();
     }
 
     // Install the scrolling world. Once set, the camera follows the player and the
@@ -642,6 +738,7 @@ class GamePanel extends JPanel {
                 "Controls:",
                 "  Move   -  W A S D  /  Arrow Keys",
                 "  Attack -  K",
+                "  Swap   -  Q (warrior <-> archer)",
                 "  Hitbox -  H (toggle debug overlay)",
         };
         int ctrlStartY = (int) (h * 0.46);

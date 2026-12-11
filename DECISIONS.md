@@ -29,5 +29,11 @@ Result: REJECTED. AI failed to produce an actual map. There are some houses here
 Verified by: ran Main.java
 Went Wrong: limited prompting. Later, with more detailed prompt, it managed to generate a decent game map but still required human touch to isFeetBlocked function to use multiple character points for blocking logic
 
+### Entry 4 - my feature
+Prompt: game works. I want to implement a new feature. When I press q, I want my character to switch with some other character. When we press q again, I want to switch to current character. This should happen while the game is continuing. You can find different characters from Tiny Swords folder. Move the location of the character you choose to the current folder.
+Result: ACCEPTED, AI implemented basics of character switching but still needed improvement
+Verified by: running Main.java and pressing q
+Went Wrong: There were two characters at a time instead of 1. It didnt change characters transmittently. Had to prompt again for that again.
+
 images from:
 https://pixelfrog-assets.itch.io/tiny-swords

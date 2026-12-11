@@ -69,6 +69,24 @@ public class Main {
             panel.setPlayer(player);
             panel.addSprite(player);
 
+            // Alternate character: a Blue Archer. Shares the same spawn point and
+            // is toggled in/out with Q. Its attack is a ranged shot (Archer_Shoot),
+            // so its hitbox sits further out in front of the body than the warrior's.
+            AnimatedSprite archer = new AnimatedSprite(
+                    "Archer_Idle.png", "idle", spawn[0], spawn[1], CHAR_HEIGHT);
+            archer.addAnimation("run", "Archer_Run.png", CHAR_HEIGHT);
+            archer.addAnimation("attack", "Archer_Shoot.png", CHAR_HEIGHT);
+            archer.setStateAnimations("idle", "run");
+            archer.setSpeed(6);
+            archer.setNonLooping("attack");
+            // Archer_Shoot is an 8-frame sheet; frames 3-6 show the arrow in flight.
+            // Give the middle frames a wide, shallow hitbox in front of the body.
+            archer.addHitbox("attack", 3, 120, 80, 140, 40);
+            archer.addHitbox("attack", 4, 130, 80, 140, 40);
+            archer.addHitbox("attack", 5, 140, 80, 140, 40);
+            archer.addHitbox("attack", 6, 130, 80, 140, 40);
+            panel.setAltPlayer(archer);
+
             // Spawn enemy Purple Lancers (a different unit type from the player's
             // Blue Warrior). Each runs slightly slower than the player so it can be
             // outrun. speed = pixels/tick; attackRange = center-to-center melee
