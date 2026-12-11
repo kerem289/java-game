@@ -194,6 +194,26 @@ class AnimatedSprite implements Sprite {
     }
 
     /**
+     * Reset the sprite's animation/combat state to its initial idle condition. Clears
+     * any in-progress one-shot attack, returns to the idle animation (or the first
+     * registered animation), and resets the frame counters. Position is untouched;
+     * callers that need a positional reset set that separately. Used when the game
+     * restarts so the player does not stay locked mid-swing.
+     */
+    public void resetAnimationState() {
+        attacking = false;
+        moving = false;
+        currentFrame = 0;
+        frameTick = 0;
+        // Prefer the idle state animation if configured, else the first animation.
+        if (idleAnimation != null && animations.containsKey(idleAnimation)) {
+            currentAnimation = idleAnimation;
+        } else if (!animations.isEmpty()) {
+            currentAnimation = animations.keySet().iterator().next();
+        }
+    }
+
+    /**
      * Start a one-shot attack animation if the sprite is not already attacking.
      *
      * @param animName The attack animation to play.

@@ -34,6 +34,23 @@ class Enemy extends AnimatedSprite {
     // Remaining cooldown ticks (counts down to 0).
     private int cooldown = 0;
 
+    // Number of ticks the enemy must spend in its attack animation before the blow
+    // can actually connect. This wind-up creates a telegraph window during which the
+    // player can attack and kill the enemy first, instead of taking instant contact
+    // damage the moment the swing begins.
+    private final int attackWindup;
+
+    // Counts how many ticks the current attack animation has been playing.
+    private int attackTick = 0;
+
+    // Ensures a single swing deals damage at most once (the moment it connects).
+    private boolean hitLandedThisSwing = false;
+
+    // Original spawn location, captured at construction so the enemy can be reset to
+    // its starting position and state when the game restarts.
+    private final double spawnX;
+    private final double spawnY;
+
     /**
      * Creates an enemy backed by the given sprite-sheet animations.
      *
@@ -50,6 +67,8 @@ class Enemy extends AnimatedSprite {
     public Enemy(String idlePath, String runPath, String attackPath, GameMap map,
                  int x, int y, int displayHeight, double speed, double attackRange) {
         super(idlePath, "idle", x, y, displayHeight);
+        this.spawnX = x;
+        this.spawnY = y;
         addAnimation("run", runPath, displayHeight);
         addAnimation("attack", attackPath, displayHeight);
         setStateAnimations("idle", "run");
@@ -62,6 +81,28 @@ class Enemy extends AnimatedSprite {
         // deliberate instead of twitchy.
         this.lockOnTicks = 6;
         this.attackCooldown = 18;
+        // Telegraph the swing for ~12 ticks (~200ms) before the hit lands so the player
+        // can react and kill the lancer mid-wind-up. The lancer attack animation is 3
+        // frames at speed 8 (~24 ticks total), so the hit must land well inside that
+        // window; 12 ticks connects on the 2nd frame while the swing is still playing.
+        this.attackWindup = 12;
+    }
+
+    /**
+     * Reset this enemy to its initial conditions: move it back to its spawn point,
+     * face right, stop any ongoing movement/attack, and clear all AI bookkeeping
+     * (lock-on dwell, cooldown, and wind-up counters). Used when the game restarts so
+     * a fresh run begins exactly like the first, regardless of how far the enemy had
+     * wandered or whether it had been killed previously.
+     */
+    public void resetToSpawn() {
+        setPosition(spawnX, spawnY);
+        setDirection(1);
+        setMoving(false);
+        rangeTicks = 0;
+        cooldown = 0;
+        attackTick = 0;
+        hitLandedThisSwing = false;
     }
 
     /**
@@ -83,10 +124,18 @@ class Enemy extends AnimatedSprite {
         // Freeze movement during an active attack; reset dwell counter so the
         // enemy re-locks-on after each swing instead of chaining instantly.
         if (isAttacking()) {
+            // Count the wind-up ticks for this swing so tryLandHit() can decide when
+            // the blow is eligible to connect.
+            attackTick++;
             setMoving(false);
             rangeTicks = 0;
             return;
         }
+
+        // Not attacking (cooldown or idle): reset the per-swing hit state so the next
+        // wind-up can land a fresh blow.
+        attackTick = 0;
+        hitLandedThisSwing = false;
 
         // Count down cooldown after a swing before re-engaging.
         if (cooldown > 0) {
@@ -135,16 +184,43 @@ class Enemy extends AnimatedSprite {
                 // attack() returns false if not actually started, but since we
                 // already checked isAttacking() above, a true here begins the swing.
                 if (attack("attack")) {
+                        // Begin a fresh wind-up for this swing.
+                        attackTick = 0;
+                        hitLandedThisSwing = false;
                         rangeTicks = 0;
                         cooldown = attackCooldown;
                     }
                 }
             }
         }
+
+    /**
+     * Signals whether this enemy's current attack should deal damage on this tick.
+     * Returns true exactly once per swing, and only after the wind-up delay
+     * ({@link #attackWindup}) has elapsed while the attack animation is playing.
+     * Because the swing is telegraphed for a noticeable window before it connects,
+     * the player has a fair chance to strike the enemy down first. The caller is
+     * still responsible for checking range/overlap before applying damage.
+     *
+     * @return true if the blow connects on this tick, false otherwise.
+     */
+    public boolean tryLandHit() {
+        if (!isAttacking() || hitLandedThisSwing) {
+            return false;
+        }
+        if (attackTick >= attackWindup) {
+            hitLandedThisSwing = true;
+            return true;
+        }
+        return false;
+    }
     
         /**
-         * True if this enemy's feet (centre-bottom of the sprite) stand on a blocked
-         * tile in the world map. Always false when no map is installed.
+         * True if any part of this enemy's feet band stands on a blocked tile in the
+         * world map. Delegating to GameMap.isFeetBlocked samples the feet across the
+         * sprite width (instead of a single centre point) so the body can never overlap
+         * a wall tile from the side, preventing the enemy from appearing to stand on top
+         * of a wall when approaching diagonally. Always false when no map is installed.
          *
          * @return whether the current position is non-walkable.
          */
@@ -152,8 +228,7 @@ class Enemy extends AnimatedSprite {
             if (map == null) {
                 return false;
             }
-            double fx = getX() + getScaledWidth() / 2.0;
-            double fy = getY() + getScaledHeight() * 0.85;
-            return map.isBlocked(fx, fy);
+            return map.isFeetBlocked(getX(), getY(),
+                    getScaledWidth(), getScaledHeight());
         }
     }

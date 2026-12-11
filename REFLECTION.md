@@ -1,2 +1,3 @@
-Pick one entry from your log (ideally the messiest) and tell its full story: the prompts (verbatim), the diff or its key excerpt, what you did to verify, what failed and why, which recovery technique you used, and two or three sentences on what you'd do differently next time. Evidence beats adjectives: show the prompt, show the code, show what the AI model produced.
 
+
+I pick the game map generation as my prompt. Unline designing a map myself, I gathered images such as house and grass, then used gwen to generate a game map. 

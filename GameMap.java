@@ -260,6 +260,39 @@ class GameMap {
         return blocked[row][col];
     }
 
+    /**
+     * True if a sprite of the given size, positioned with its top-left at
+     * (spriteX, spriteY), has any part of its "feet" resting on a blocked tile.
+     *
+     * <p>Earlier collision checks sampled only a single point (the horizontal centre
+     * at 85% of the sprite height). That let the body of a character slide onto a wall
+     * tile from the side while the lone centre stayed on open grass, so a player or
+     * enemy could appear to stand "on top of" a wall when approaching from the side.
+     * This keeps the SAME foot row (85% height) so vertical behaviour is unchanged, but
+     * samples it across the sprite's width (left inset, centre, right inset) so any
+     * horizontal overlap with a solid tile blocks the move. The width inset keeps the
+     * hitbox roughly the size of the visible feet rather than the full art box.
+     *
+     * @param spriteX Sprite top-left x in world pixels.
+     * @param spriteY Sprite top-left y in world pixels.
+     * @param w       Sprite width in pixels.
+     * @param h       Sprite height in pixels.
+     * @return True if any sampled foot point lies on a blocked tile.
+     */
+    public boolean isFeetBlocked(double spriteX, double spriteY, double w, double h) {
+        // Single foot row at 85% height, identical to the historical convention so the
+        // blocked region does not shift vertically. Only the horizontal sampling widens.
+        double inset = Math.max(1.0, w * 0.18);
+        double footY = spriteY + h * 0.85;
+        double left = spriteX + inset;
+        double centerX = spriteX + w / 2.0;
+        double right = spriteX + w - inset;
+
+        return isBlocked(left, footY)
+                || isBlocked(centerX, footY)
+                || isBlocked(right, footY);
+    }
+
     // Total world width / height in pixels (used by the camera for clamping).
     public int getWorldWidth() {
         return cols * TILE;

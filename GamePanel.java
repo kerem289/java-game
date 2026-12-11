@@ -6,6 +6,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Set;
 
 /**
@@ -26,8 +27,19 @@ class GamePanel extends JPanel {
     // Enemy sprites that chase and attack the player
     private final ArrayList<Enemy> enemies = new ArrayList<>();
 
+    // Enemies killed during this run; restored on restart.
+    private final ArrayList<Enemy> deadEnemies = new ArrayList<>();
+
+    // Every enemy ever registered (alive + dead), so a full reset can return each to
+    // its spawn and rebuild the active lists without losing references.
+    private final ArrayList<Enemy> allEnemies = new ArrayList<>();
+
     // The single player-controlled sprite
     private AnimatedSprite player;
+
+    // Player's initial spawn position, captured in setPlayer, used to reset on restart.
+    private double playerSpawnX;
+    private double playerSpawnY;
 
     // The scrolling tile-based world; null until setMap is called.
     private GameMap map;
@@ -49,10 +61,18 @@ class GamePanel extends JPanel {
     // Toggle debug visualization of the active hitbox rectangle.
     private boolean showHitbox = true;
 
-    // Two high-level screens the panel can show. The game starts on the title
+    // Player health: starts at 3, game over at 0.
+    private int playerHealth = 3;
+    private static final int MAX_HEALTH = 3;
+
+    // Remaining invincibility ticks after taking a hit (prevents rapid multi-hits).
+    private int invincibilityTicks = 0;
+    private static final int INVINCIBILITY_DURATION = 60; // ~1 second at 60fps
+
+    // High-level screens the panel can show. The game starts on the title
     // screen and only advances to PLAYING once the user starts (Enter/Space or
-    // clicking the button). This lets the panel present a menu before gameplay.
-    private enum GameState { TITLE, PLAYING }
+    // clicking the button). GAME_OVER is shown when health reaches 0.
+    private enum GameState { TITLE, PLAYING, GAME_OVER }
     private GameState state = GameState.TITLE;
 
     // Name of the game, shown large at the top of the title screen.
@@ -80,6 +100,14 @@ class GamePanel extends JPanel {
                 // On the title screen, Enter or Space starts the game and swallows
                 // the press so it does not leak into gameplay input.
                 if (state == GameState.TITLE) {
+                    if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
+                        startGame();
+                    }
+                    return;
+                }
+
+                // On the game-over screen, Enter or Space restarts the game.
+                if (state == GameState.GAME_OVER) {
                     if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
                         startGame();
                     }
@@ -136,6 +164,7 @@ class GamePanel extends JPanel {
                 for (Enemy en : enemies) {
                     en.updateAI(player);
                 }
+                combatTick();
             }
             repaint();
         }).start();
@@ -147,15 +176,45 @@ class GamePanel extends JPanel {
     private void startGame() {
         pressedKeys.clear();
         attackQueued = false;
+        playerHealth = MAX_HEALTH;
+        invincibilityTicks = 0;
+
+        // Reset the player to its initial spawn and clear any mid-swing attack state.
+        if (player != null) {
+            player.setPosition(playerSpawnX, playerSpawnY);
+            player.setDirection(1);
+            player.resetAnimationState();
+        }
+
+        // Full enemy reset: return every enemy to its spawn and rebuild the active
+        // sprite/enemy lists so a new run starts exactly like the first one.
+        for (Enemy en : allEnemies) {
+            en.resetToSpawn();
+        }
+        enemies.clear();
+        enemies.addAll(allEnemies);
+        sprites.clear();
+        if (player != null) {
+            sprites.add(player);
+        }
+        sprites.addAll(allEnemies);
+        deadEnemies.clear();
+
+        // Recenter the camera on the reset player.
+        updateCamera();
+
         state = GameState.PLAYING;
         setCursor(Cursor.getDefaultCursor());
         requestFocusInWindow();
         repaint();
     }
 
-    // Designate the sprite that responds to WASD input
+    // Designate the sprite that responds to WASD input. Records the player's spawn so
+    // a restart can return it to its starting position.
     public void setPlayer(AnimatedSprite p) {
         this.player = p;
+        this.playerSpawnX = p.getX();
+        this.playerSpawnY = p.getY();
         requestFocusInWindow();
     }
 
@@ -174,6 +233,7 @@ class GamePanel extends JPanel {
     public void addEnemy(Enemy e) {
         this.enemies.add(e);
         this.sprites.add(e);
+        this.allEnemies.add(e);
     }
 
     /*
@@ -253,17 +313,19 @@ class GamePanel extends JPanel {
     }
 
     /*
-     * True if the player's "feet" point (centre-bottom of the sprite) lies on a
-     * blocked map tile. When there is no map installed, this never blocks so the
-     * panel still works as a plain flat arena.
+     * True if any part of the player's "feet" band lies on a blocked map tile.
+     * Delegating to GameMap.isFeetBlocked samples the feet across the sprite width
+     * (instead of a single centre point) so the body can never overlap a wall tile
+     * from the side, preventing the player from appearing to stand on top of a wall
+     * when approaching diagonally. When there is no map installed, this never blocks
+     * so the panel still works as a plain flat arena.
      */
     private boolean playerBlocked() {
         if (map == null) {
             return false;
         }
-        double fx = player.getX() + player.getScaledWidth() / 2.0;
-        double fy = player.getY() + player.getScaledHeight() * 0.85;
-        return map.isBlocked(fx, fy);
+        return map.isFeetBlocked(player.getX(), player.getY(),
+                player.getScaledWidth(), player.getScaledHeight());
     }
 
     /*
@@ -328,6 +390,107 @@ class GamePanel extends JPanel {
         player.setPosition(newX, newY);
     }
 
+    /*
+     * Combat resolution each tick:
+     * - Player attack hitbox kills enemies in a single blow.
+     * - Enemy attack (body overlap while attacking) damages the player by 1 heart.
+     * - Invincibility frames prevent rapid multi-hits.
+     */
+    private void combatTick() {
+        // Decrement invincibility countdown.
+        if (invincibilityTicks > 0) {
+            invincibilityTicks--;
+        }
+
+        // Player attacks: check if the player's hitbox intersects any enemy's body.
+        if (player != null && player.isAttacking()) {
+            Rectangle playerHit = player.getCurrentHitbox();
+            if (playerHit != null) {
+                Iterator<Enemy> it = enemies.iterator();
+                while (it.hasNext()) {
+                    Enemy en = it.next();
+                    // Enemy body rectangle in world space.
+                    Rectangle enemyBody = new Rectangle(
+                            (int) en.getX(), (int) en.getY(),
+                            en.getScaledWidth(), en.getScaledHeight());
+                    if (playerHit.intersects(enemyBody.getX(), enemyBody.getY(),
+                            enemyBody.getWidth(), enemyBody.getHeight())) {
+                        // Single blow kills the enemy.
+                        it.remove();
+                        sprites.remove(en);
+                        deadEnemies.add(en);
+                    }
+                }
+            }
+        }
+
+        // Enemy attacks: damage is applied only when an enemy's attack actually
+        // "lands", which happens after the enemy has committed to its swing and
+        // played through its wind-up frames (see Enemy#tryLandHit). This delay gives
+        // the player a fair window to strike the enemy first. We still require the
+        // enemy to remain overlapping the player at the moment the blow connects.
+        if (player != null && invincibilityTicks <= 0) {
+            Rectangle playerBody = new Rectangle(
+                    (int) player.getX(), (int) player.getY(),
+                    player.getScaledWidth(), player.getScaledHeight());
+
+            for (Enemy en : enemies) {
+                // tryLandHit returns true at most once per swing, and only after the
+                // wind-up delay has elapsed, so there is no instant contact damage.
+                if (!en.tryLandHit()) {
+                    continue;
+                }
+                Rectangle enemyBody = new Rectangle(
+                        (int) en.getX(), (int) en.getY(),
+                        en.getScaledWidth(), en.getScaledHeight());
+                if (enemyBody.intersects(playerBody.getX(), playerBody.getY(),
+                        playerBody.getWidth(), playerBody.getHeight())) {
+                    playerHealth--;
+                    invincibilityTicks = INVINCIBILITY_DURATION;
+                    if (playerHealth <= 0) {
+                        state = GameState.GAME_OVER;
+                    }
+                    break; // Only take one hit per tick.
+                }
+            }
+        }
+    }
+
+    /*
+     * Draws a filled heart shape centred at (cx, cy) with the given size.
+     */
+    private void drawHeart(Graphics2D g, int cx, int cy, int size, Color color) {
+        g.setColor(color);
+        int half = size / 2;
+        int quarter = size / 4;
+        // Two circles for the top bumps
+        g.fillOval(cx - half, cy - quarter, half + 1, half + 1);
+        g.fillOval(cx - 1, cy - quarter, half + 1, half + 1);
+        // Triangle for the bottom point
+        int[] xPts = {cx - half, cx + half, cx};
+        int[] yPts = {cy, cy, cy + half};
+        g.fillPolygon(xPts, yPts, 3);
+    }
+
+    /*
+     * Draws the HUD overlay (hearts) in screen space, on top of the world.
+     */
+    private void drawHUD(Graphics2D g) {
+        int heartSize = 22;
+        int spacing = 8;
+        int startX = 20;
+        int startY = 25;
+
+        for (int i = 0; i < MAX_HEALTH; i++) {
+            int hx = startX + i * (heartSize + spacing);
+            if (i < playerHealth) {
+                drawHeart(g, hx + heartSize / 2, startY, heartSize, new Color(220, 40, 40));
+            } else {
+                drawHeart(g, hx + heartSize / 2, startY, heartSize, new Color(60, 60, 60));
+            }
+        }
+    }
+
     // Entry point for all rendering. The super call clears the background, then we
     // branch on the current game state: the title screen draws the menu, otherwise
     // the normal world/sprites are painted.
@@ -337,6 +500,11 @@ class GamePanel extends JPanel {
 
         if (state == GameState.TITLE) {
             paintTitle((Graphics2D) g);
+            return;
+        }
+
+        if (state == GameState.GAME_OVER) {
+            paintGameOver((Graphics2D) g);
             return;
         }
 
@@ -356,9 +524,25 @@ class GamePanel extends JPanel {
             map.draw(world);
         }
 
+        // Determine the player's invincibility flicker for this frame. While briefly
+        // invincible after being hit, the player is drawn semi-transparent on alternating
+        // few-tick cycles. We use an alpha composite (NOT a dark rectangle) so there is
+        // no black box around the character, and the sprite is still "drawn" so its
+        // animation keeps advancing.
+        boolean playerFaint = player != null && invincibilityTicks > 0
+                && (invincibilityTicks / 5) % 2 == 0;
+
         // Loop through sprites and call draw on each (in world coordinates).
         for (Sprite s : sprites) {
-            s.draw(world, s.getX(), s.getY(), getWidth(), getHeight());
+            if (playerFaint && s == player) {
+                Composite old = world.getComposite();
+                world.setComposite(
+                        AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.35f));
+                s.draw(world, s.getX(), s.getY(), getWidth(), getHeight());
+                world.setComposite(old);
+            } else {
+                s.draw(world, s.getX(), s.getY(), getWidth(), getHeight());
+            }
         }
 
         // Debug overlay: draw the active attack hitbox for the current frame.
@@ -376,6 +560,40 @@ class GamePanel extends JPanel {
         }
 
         world.dispose();
+
+        // HUD in screen space (not affected by camera).
+        drawHUD((Graphics2D) g);
+    }
+
+    /*
+     * Draws the game-over overlay: dark backdrop, "Game Over" text, and a
+     * restart prompt.
+     */
+    private void paintGameOver(Graphics2D g) {
+        int w = getWidth();
+        int h = getHeight();
+        int cx = w / 2;
+
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        // Dark semi-transparent backdrop over a dimmed scene.
+        g.setColor(new Color(10, 10, 10, 200));
+        g.fillRect(0, 0, w, h);
+
+        // Game Over text
+        g.setFont(new Font("SansSerif", Font.BOLD, Math.max(32, w / 12)));
+        FontMetrics fm = g.getFontMetrics();
+        String msg = "Game Over";
+        g.setColor(new Color(220, 60, 60));
+        g.drawString(msg, cx - fm.stringWidth(msg) / 2, (int) (h * 0.40));
+
+        // Restart hint
+        g.setFont(new Font("SansSerif", Font.PLAIN, Math.max(16, w / 38)));
+        FontMetrics rf = g.getFontMetrics();
+        String restart = "Press Enter or Space to restart";
+        g.setColor(new Color(200, 210, 215));
+        g.drawString(restart, cx - rf.stringWidth(restart) / 2, (int) (h * 0.55));
     }
 
     /*
