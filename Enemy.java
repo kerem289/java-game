@@ -154,7 +154,24 @@ class Enemy extends AnimatedSprite {
         double dy = ty - cy;
         double dist = Math.hypot(dx, dy);
 
-        if (dist > attackRange) {
+        // The swing can only connect when the target's VISIBLE-BODY center is
+        // inside the enemy's horizontal reach at the enemy's own body level.
+        // This is the exact same point the damage check in GamePanel tests
+        // (target body center vs. reach box), so a committed swing is
+        // guaranteed to land if the player does not move — and the enemy
+        // never swings at air when the player is above or below its reach.
+        // Note: the frame centers (tx/ty) above must NOT be used here; the
+        // padded sprite frame center is offset from the opaque body center
+        // (e.g. empty ground below the feet), which caused whiffed swings.
+        java.awt.Rectangle targetBody = target.getBodyRectangle();
+        java.awt.Rectangle reach = getAttackReachBox(target);
+        boolean inReach = false;
+        if (reach != null && targetBody != null) {
+            inReach = reach.contains(targetBody.x + targetBody.width / 2,
+                                     targetBody.y + targetBody.height / 2);
+        }
+
+        if (dist > attackRange || !inReach) {
             // Chase: normalized direction * speed, facing set by move().
             // Also drop any accumulated lock-on so brief range clips don't trigger.
             double len = (dist == 0) ? 1 : dist;
@@ -177,22 +194,77 @@ class Enemy extends AnimatedSprite {
             setMoving(true);
             rangeTicks = 0;
         } else {
-            // In range: stand still and tick the lock-on counter.
+            // In reach: stand still and tick the lock-on counter.
             setMoving(false);
             rangeTicks++;
             if (rangeTicks >= lockOnTicks) {
-                // attack() returns false if not actually started, but since we
-                // already checked isAttacking() above, a true here begins the swing.
+                // attack() returns false if not actually started, but since
+                // we already checked isAttacking() above, a true here begins
+                // the swing.
                 if (attack("attack")) {
-                        // Begin a fresh wind-up for this swing.
-                        attackTick = 0;
-                        hitLandedThisSwing = false;
-                        rangeTicks = 0;
-                        cooldown = attackCooldown;
-                    }
+                    // Begin a fresh wind-up for this swing.
+                    attackTick = 0;
+                    hitLandedThisSwing = false;
+                    rangeTicks = 0;
+                    cooldown = attackCooldown;
                 }
             }
         }
+    }
+
+    // Vertical margin (in pixels) added above and below the enemy's sprite
+    // frame when building the attack reach box. The map is top-down, so a
+    // target a tile or so above/below the enemy is still on the same ground
+    // and can be struck. The margin makes the box robust against the small
+    // shifts in a target's opaque-body center between its own animation
+    // frames (run vs. attack).
+    private static final int VERTICAL_REACH_MARGIN = 24;
+
+    /**
+     * The enemy's effective attack hitbox: its full sprite frame, extended
+     * by {@link #attackRange} beyond the edge facing the target, plus a
+     * {@link #VERTICAL_REACH_MARGIN} band above and below the frame.
+     *
+     * <p>The box spans the enemy's own frame as well, so a target whose body
+     * center is within {@link #attackRange} of the enemy's center is always
+     * inside — and because the enemy only swings when the center-to-center
+     * distance is at most {@link #attackRange}, a committed swing is
+     * guaranteed to connect if the target does not move.
+     *
+     * <p>Importantly, this uses the sprite's stable frame position and size
+     * ({@code getX/getY/getScaledWidth/getScaledHeight}) rather than the
+     * animation-dependent {@link #getBodyRectangle()}, so the box is
+     * <em>identical</em> at swing-decision time (idle/run animation) and at
+     * hit-land time (attack animation). This eliminates the class of bug
+     * where the opaque-body bounds shift between frames and a valid swing
+     * whiffs.
+     *
+     * @param target The sprite to measure reach toward (usually the player).
+     * @return The reach rectangle in world space, or null if the target's
+     *         body is unavailable.
+     */
+    public java.awt.Rectangle getAttackReachBox(AnimatedSprite target) {
+        if (target == null) {
+            return null;
+        }
+        java.awt.Rectangle targetBody = target.getBodyRectangle();
+        if (targetBody == null) {
+            return null;
+        }
+        double ecx = getX() + getScaledWidth() / 2.0;
+        double tcx = targetBody.getX() + targetBody.getWidth() / 2.0;
+        int dir = (tcx < ecx) ? -1 : 1;
+        int bx = (int) Math.round(getX());
+        int by = (int) Math.round(getY());
+        int bw = (int) Math.round(getScaledWidth());
+        int bh = (int) Math.round(getScaledHeight());
+        int reach = Math.max(1, (int) Math.round(attackRange));
+        int x = (dir == 1) ? bx : bx - reach;
+        int w = bw + reach;
+        int y = by - VERTICAL_REACH_MARGIN;
+        int h = bh + 2 * VERTICAL_REACH_MARGIN;
+        return new java.awt.Rectangle(x, y, w, h);
+    }
 
     /**
      * Signals whether this enemy's current attack should deal damage on this tick.

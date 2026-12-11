@@ -612,6 +612,11 @@ class GamePanel extends JPanel {
         if (player != null && invincibilityTicks <= 0) {
             Rectangle playerBody = player.getBodyRectangle();
             if (playerBody != null) {
+                // Player's visible-body center; the blow only connects when this
+                // point is inside the enemy's reach box, matching the check the
+                // enemy used to decide whether to swing.
+                int pcx = playerBody.x + playerBody.width / 2;
+                int pcy = playerBody.y + playerBody.height / 2;
                 for (Enemy en : enemies) {
                     // tryLandHit returns true at most once per swing, and only
                     // after the wind-up delay has elapsed, so there is no
@@ -619,8 +624,12 @@ class GamePanel extends JPanel {
                     if (!en.tryLandHit()) {
                         continue;
                     }
-                    Rectangle enemyBody = en.getBodyRectangle();
-                    if (enemyBody != null && enemyBody.intersects(playerBody)) {
+                    // The blow connects only when the player's body center lies
+                    // inside the enemy's attack reach (body extended horizontally
+                    // toward the player), so it can never damage the player from
+                    // above/below where its weapon cannot reach.
+                    Rectangle enemyReach = en.getAttackReachBox(player);
+                    if (enemyReach != null && enemyReach.contains(pcx, pcy)) {
                         playerHealth--;
                         invincibilityTicks = INVINCIBILITY_DURATION;
                         if (playerHealth <= 0) {
