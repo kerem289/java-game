@@ -35,5 +35,11 @@ Result: ACCEPTED, AI implemented basics of character switching but still needed 
 Verified by: running Main.java and pressing q
 Went Wrong: There were two characters at a time instead of 1. It didnt change characters transmittently. Had to prompt again for that again.
 
+## Entry 5 - archer attack animation
+Prompt: Game works. Fix archer animation. When the arcer uses arrow,  I want the arrow to travel for some distance and then disappear. Make no mistakes
+Result: ACCEPTED, AI successfully changed archer animation just as I wanted it to be
+Verified by: running main, switching to archer, and using attack feature
+Went Wrong: Archer attack hitbox is bigger than I wanted it to be. Asked Qwen to decrease it later.
+
 images from:
 https://pixelfrog-assets.itch.io/tiny-swords

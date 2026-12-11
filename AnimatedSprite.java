@@ -53,6 +53,9 @@ class AnimatedSprite implements Sprite {
     private String runAnimation;
     // The animation name to play while idle
     private String idleAnimation;
+    // True for archer-type characters whose attack spawns a flying projectile
+    // instead of using a body-attached per-frame hitbox.
+    private boolean ranged = false;
 
     /**
      * Primary constructor.
@@ -235,6 +238,29 @@ class AnimatedSprite implements Sprite {
      */
     public boolean isAttacking() {
         return attacking;
+    }
+
+    /**
+     * @return The index of the frame currently being displayed.
+     */
+    public int getCurrentFrame() {
+        return currentFrame;
+    }
+
+    /**
+     * Mark this character as ranged (its "attack" animation spawns a projectile).
+     *
+     * @param ranged True if the character shoots projectiles when attacking.
+     */
+    public void setRanged(boolean ranged) {
+        this.ranged = ranged;
+    }
+
+    /**
+     * @return True if this character fires projectiles when attacking.
+     */
+    public boolean isRanged() {
+        return ranged;
     }
 
     /**

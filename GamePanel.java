@@ -34,6 +34,13 @@ class GamePanel extends JPanel {
     // its spawn and rebuild the active lists without losing references.
     private final ArrayList<Enemy> allEnemies = new ArrayList<>();
 
+    // Arrows currently in flight, fired by the archer character.
+    private final ArrayList<Arrow> arrows = new ArrayList<>();
+
+    // True once the archer's current shot animation has released its arrow,
+    // so exactly one projectile is spawned per K-press.
+    private boolean arrowSpawned = false;
+
     // The single player-controlled sprite (the one currently on screen).
     private AnimatedSprite player;
 
@@ -173,6 +180,7 @@ class GamePanel extends JPanel {
                 for (Enemy en : enemies) {
                     en.updateAI(player);
                 }
+                updateArrows();
                 combatTick();
             }
             repaint();
@@ -221,6 +229,7 @@ class GamePanel extends JPanel {
         }
         sprites.addAll(allEnemies);
         deadEnemies.clear();
+        arrows.clear();
 
         // Recenter the camera on the reset player.
         updateCamera();
@@ -344,7 +353,24 @@ class GamePanel extends JPanel {
         // Consume a queued K-press to start a one-shot attack.
         if (attackQueued) {
             attackQueued = false;
-            player.attack("attack");
+            if (player.attack("attack")) {
+                arrowSpawned = false;
+            }
+        }
+
+        // A ranged character releases the arrow at the "let go" frame of the
+        // shot animation (frame 3 of Archer_Shoot) so the projectile leaves the
+        // bow exactly as the archer releases it, not during the wind-up frames.
+        // Exactly one arrow is spawned per shot.
+        if (player.isAttacking() && player.isRanged() && !arrowSpawned
+                && player.getCurrentFrame() >= 3) {
+            arrowSpawned = true;
+            int size = 16;
+            double ax = (player.getDirection() == 1)
+                    ? player.getX() + player.getScaledWidth()
+                    : player.getX() - size;
+            double ay = player.getY() + player.getScaledHeight() / 3.0;
+            arrows.add(new Arrow(ax, ay, player.getDirection()));
         }
 
         // While the attack is playing, lock movement so the swing reads cleanly.
@@ -492,6 +518,61 @@ class GamePanel extends JPanel {
      * - Enemy attack (body overlap while attacking) damages the player by 1 heart.
      * - Invincibility frames prevent rapid multi-hits.
      */
+    /*
+     * Advance every arrow in flight and resolve hits. An arrow dies when its
+     * lifetime expires (it has traveled its full distance), when it leaves the
+     * world, or when it strikes an enemy (which kills the enemy on the spot).
+     */
+    private void updateArrows() {
+        if (arrows.isEmpty()) {
+            return;
+        }
+        int worldW = (map != null) ? map.getWorldWidth() : 0;
+        int worldH = (map != null) ? map.getWorldHeight() : 0;
+
+        Iterator<Arrow> it = arrows.iterator();
+        while (it.hasNext()) {
+            Arrow arrow = it.next();
+            arrow.update();
+
+            if (!arrow.isAlive()) {
+                it.remove();
+                continue;
+            }
+
+            // Despawn if the arrow has flown off the world (belt-and-suspenders
+            // alongside the lifetime so it can never linger out of sight).
+            Rectangle b = arrow.getBounds();
+            if (worldW > 0 && (b.x + b.width < 0 || b.x > worldW
+                    || b.y + b.height < 0 || b.y > worldH)) {
+                arrow.kill();
+                it.remove();
+                continue;
+            }
+
+            // Check for a hit against any living enemy.
+            boolean hit = false;
+            Iterator<Enemy> eit = enemies.iterator();
+            while (eit.hasNext() && !hit) {
+                Enemy en = eit.next();
+                Rectangle enemyBody = new Rectangle(
+                        (int) en.getX(), (int) en.getY(),
+                        en.getScaledWidth(), en.getScaledHeight());
+                if (b.intersects(enemyBody)) {
+                    // Single blow kills the enemy.
+                    eit.remove();
+                    sprites.remove(en);
+                    deadEnemies.add(en);
+                    arrow.kill();
+                    hit = true;
+                }
+            }
+            if (hit) {
+                it.remove();
+            }
+        }
+    }
+
     private void combatTick() {
         // Decrement invincibility countdown.
         if (invincibilityTicks > 0) {
@@ -499,7 +580,10 @@ class GamePanel extends JPanel {
         }
 
         // Player attacks: check if the player's hitbox intersects any enemy's body.
-        if (player != null && player.isAttacking()) {
+        // Ranged characters (the archer) deal damage via their flying arrows
+        // (resolved in updateArrows), so their attack animation carries no
+        // body-attached hitbox and is skipped here.
+        if (player != null && player.isAttacking() && !player.isRanged()) {
             Rectangle playerHit = player.getCurrentHitbox();
             if (playerHit != null) {
                 Iterator<Enemy> it = enemies.iterator();
@@ -639,6 +723,11 @@ class GamePanel extends JPanel {
             } else {
                 s.draw(world, s.getX(), s.getY(), getWidth(), getHeight());
             }
+        }
+
+        // Draw any arrows in flight, on top of the characters.
+        for (Arrow a : arrows) {
+            a.draw(world);
         }
 
         // Debug overlay: draw the active attack hitbox for the current frame.

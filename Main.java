@@ -79,12 +79,10 @@ public class Main {
             archer.setStateAnimations("idle", "run");
             archer.setSpeed(6);
             archer.setNonLooping("attack");
-            // Archer_Shoot is an 8-frame sheet; frames 3-6 show the arrow in flight.
-            // Give the middle frames a wide, shallow hitbox in front of the body.
-            archer.addHitbox("attack", 3, 120, 80, 140, 40);
-            archer.addHitbox("attack", 4, 130, 80, 140, 40);
-            archer.addHitbox("attack", 5, 140, 80, 140, 40);
-            archer.addHitbox("attack", 6, 130, 80, 140, 40);
+            // Ranged: pressing K plays the shot animation and fires a real Arrow
+            // projectile that travels in front of the archer and expires after a
+            // fixed distance (see Arrow). No per-frame body hitboxes are needed.
+            archer.setRanged(true);
             panel.setAltPlayer(archer);
 
             // Spawn enemy Purple Lancers (a different unit type from the player's
