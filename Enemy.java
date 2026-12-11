@@ -216,11 +216,11 @@ class Enemy extends AnimatedSprite {
     }
     
         /**
-         * True if any part of this enemy's feet band stands on a blocked tile in the
-         * world map. Delegating to GameMap.isFeetBlocked samples the feet across the
-         * sprite width (instead of a single centre point) so the body can never overlap
-         * a wall tile from the side, preventing the enemy from appearing to stand on top
-         * of a wall when approaching diagonally. Always false when no map is installed.
+         * True if any part of this enemy's body stands on a blocked tile in the
+         * world map. Delegating to GameMap.isBodyBlocked tests the sprite's full
+         * (inset) box against every tile it overlaps, so walls block the enemy from
+         * all four directions — including from below. Always false when no map is
+         * installed.
          *
          * @return whether the current position is non-walkable.
          */
@@ -228,7 +228,7 @@ class Enemy extends AnimatedSprite {
             if (map == null) {
                 return false;
             }
-            return map.isFeetBlocked(getX(), getY(),
+            return map.isBodyBlocked(getX(), getY(),
                     getScaledWidth(), getScaledHeight());
         }
     }

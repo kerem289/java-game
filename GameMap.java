@@ -243,37 +243,51 @@ class GameMap {
         return blocked[row][col];
     }
 
+    // Insets (fractions of the sprite size) applied when building a sprite's
+    // collision box. They keep the box on the character's body rather than the
+    // tips of its hair or outstretched arms (the art frames have transparent
+    // margins), while still blocking well before the body overlaps a wall tile.
+    private static final double BOX_INSET_X = 0.20;
+    private static final double BOX_INSET_TOP = 0.15;
+
     /**
      * True if a sprite of the given size, positioned with its top-left at
-     * (spriteX, spriteY), has any part of its "feet" resting on a blocked tile.
+     * (spriteX, spriteY), has any part of its body overlapping a blocked tile.
      *
-     * <p>Earlier collision checks sampled only a single point (the horizontal centre
-     * at 85% of the sprite height). That let the body of a character slide onto a wall
-     * tile from the side while the lone centre stayed on open grass, so a player or
-     * enemy could appear to stand "on top of" a wall when approaching from the side.
-     * This keeps the SAME foot row (85% height) so vertical behaviour is unchanged, but
-     * samples it across the sprite's width (left inset, centre, right inset) so any
-     * horizontal overlap with a solid tile blocks the move. The width inset keeps the
-     * hitbox roughly the size of the visible feet rather than the full art box.
+     * <p>Collision now tests the sprite's FULL body box (slightly inset) against
+     * every tile it overlaps, instead of a single "feet" line. This makes walls
+     * solid from all four directions: a character approaching a wall from below
+     * is stopped before its body reaches the wall tile, and can no longer end up
+     * rendered "on top of" a wall, since any overlap of the body box with a
+     * blocked tile counts as blocked.
      *
      * @param spriteX Sprite top-left x in world pixels.
      * @param spriteY Sprite top-left y in world pixels.
      * @param w       Sprite width in pixels.
      * @param h       Sprite height in pixels.
-     * @return True if any sampled foot point lies on a blocked tile.
+     * @return True if the sprite's body box overlaps any blocked tile (or the
+     *         box extends outside the map bounds).
      */
-    public boolean isFeetBlocked(double spriteX, double spriteY, double w, double h) {
-        // Single foot row at 85% height, identical to the historical convention so the
-        // blocked region does not shift vertically. Only the horizontal sampling widens.
-        double inset = Math.max(1.0, w * 0.18);
-        double footY = spriteY + h * 0.85;
-        double left = spriteX + inset;
-        double centerX = spriteX + w / 2.0;
-        double right = spriteX + w - inset;
+    public boolean isBodyBlocked(double spriteX, double spriteY, double w, double h) {
+        double left = spriteX + Math.max(1.0, w * BOX_INSET_X);
+        double right = spriteX + w - Math.max(1.0, w * BOX_INSET_X);
+        double top = spriteY + Math.max(1.0, h * BOX_INSET_TOP);
+        double bottom = spriteY + h; // the feet must stay clear of the wall
 
-        return isBlocked(left, footY)
-                || isBlocked(centerX, footY)
-                || isBlocked(right, footY);
+        // Scan every tile the box touches. The tiny epsilon keeps a box that
+        // merely touches a tile edge (0px overlap) from counting against that tile.
+        int c0 = (int) Math.floor(left / TILE);
+        int c1 = (int) Math.floor((right - 0.001) / TILE);
+        int r0 = (int) Math.floor(top / TILE);
+        int r1 = (int) Math.floor((bottom - 0.001) / TILE);
+        for (int r = r0; r <= r1; r++) {
+            for (int c = c0; c <= c1; c++) {
+                if (c < 0 || c >= cols || r < 0 || r >= rows || blocked[r][c]) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // Total world width / height in pixels (used by the camera for clamping).

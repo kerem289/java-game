@@ -313,18 +313,18 @@ class GamePanel extends JPanel {
     }
 
     /*
-     * True if any part of the player's "feet" band lies on a blocked map tile.
-     * Delegating to GameMap.isFeetBlocked samples the feet across the sprite width
-     * (instead of a single centre point) so the body can never overlap a wall tile
-     * from the side, preventing the player from appearing to stand on top of a wall
-     * when approaching diagonally. When there is no map installed, this never blocks
-     * so the panel still works as a plain flat arena.
+     * True if any part of the player's body lies on a blocked map tile.
+     * Delegating to GameMap.isBodyBlocked tests the sprite's full (inset) box
+     * against every tile it overlaps, so walls block the player from all four
+     * directions — including from below, where the old feet-only check let the
+     * body get on top of a wall tile. When there is no map installed, this never
+     * blocks so the panel still works as a plain flat arena.
      */
     private boolean playerBlocked() {
         if (map == null) {
             return false;
         }
-        return map.isFeetBlocked(player.getX(), player.getY(),
+        return map.isBodyBlocked(player.getX(), player.getY(),
                 player.getScaledWidth(), player.getScaledHeight());
     }
 
