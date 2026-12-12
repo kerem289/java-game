@@ -110,8 +110,8 @@ public class Main {
                 if ("warrior".equals(type)) {
                     // Red Warrior: the fast, aggressive type. Shorter wind-up
                     // (6 ticks) than the lancer's 12, so it punishes hesitation.
-                    // Gains +0.08 px/tick per level (1.8 at level 3, 2.0 at
-                    // level 6, capped at 2.2) - by mid-run it matches the
+                    // Gains +0.08 px/tick per level (1.88 at level 2, 2.04 at
+                    // level 4, capped at 2.2) - by the final wave it exceeds the
                     // player's speed, so kiting gets expensive.
                     double wSpeed = Math.min(2.2, 1.8 + (lvl - 1) * 0.08);
                     Enemy e = new Enemy("RedWarrior_Idle.png", "RedWarrior_Run.png",
