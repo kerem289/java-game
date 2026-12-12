@@ -30,11 +30,13 @@ class GamePanel extends JPanel {
     // --- Level progression ---
     // Current wave number. Each cleared level advances it by one, and the next
     // wave spawns one more enemy than the previous (level 1 -> 2, level 2 -> 3, ...).
+    // Every wave is harder than the last: more enemies, faster lancers, and
+    // growing Red Warrior representation (from level 2 on).
     private int level = 1;
 
     // The run is capped: clearing the final level's wave wins the game instead of
     // spawning another, larger wave.
-    private static final int MAX_LEVELS = 3;
+    private static final int MAX_LEVELS = 4;
 
     // Ticks remaining on the "Level Cleared" intermission banner. When it hits
     // zero, the timer spawns the next wave and play resumes.
@@ -54,7 +56,14 @@ class GamePanel extends JPanel {
      */
     @FunctionalInterface
     interface EnemyFactory {
-        Enemy create(int x, int y);
+        /**
+         * Creates an enemy of the given type at the given world position.
+         *
+         * @param type  "lancer", "archer" (the Black Archer ranged enemy), or
+         *              "warrior" (the Red Warrior opponent).
+         * @param level The wave being spawned, so Main can scale stats per level.
+         */
+        Enemy create(int x, int y, String type, int level);
     }
 
     /**
@@ -129,6 +138,17 @@ class GamePanel extends JPanel {
     // clicking the button). GAME_OVER is shown when health reaches 0.
     private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER, VICTORY }
     private GameState state = GameState.TITLE;
+
+    // Background music: menu.wav loops on the title / game-over / victory
+    // screens, game.wav loops while the run is in progress. Only one track
+    // is ever audible at a time.
+    private final MusicPlayer musicPlayer = new MusicPlayer();
+
+    // Starts the music appropriate for the given state (menu vs. game).
+    private void updateMusic(GameState s) {
+        boolean inGame = (s == GameState.PLAYING || s == GameState.LEVEL_CLEAR);
+        musicPlayer.play(inGame ? "game" : "menu");
+    }
 
     // Name of the game, shown large at the top of the title screen.
     private static final String GAME_NAME = "The Courageous Shall Survive";
@@ -221,15 +241,42 @@ class GamePanel extends JPanel {
                 for (Enemy en : enemies) {
                     en.updateAI(player);
                 }
+                // Enemy archers loose their arrow at the let-go frame of their
+                // shot animation, exactly one per draw (same timing as the
+                // player's own archer release). The arrow is aimed at the
+                // player's body center, so it flies in a straight line at the
+                // player even when the player stands in a different vertical
+                // lane than the archer (a purely horizontal flight would sail
+                // over/under and never connect).
+                for (Enemy en : enemies) {
+                    if (en.releaseShot()) {
+                        int size = 16;
+                        double ax = (en.getDirection() == 1)
+                                ? en.getX() + en.getScaledWidth()
+                                : en.getX() - size;
+                        double ay = en.getY() + en.getScaledHeight() / 3.0;
+                        double aimX = ax + en.getDirection() * 100;
+                        double aimY = ay;
+                        if (player != null) {
+                            Rectangle pb = player.getBodyRectangle();
+                            if (pb != null) {
+                                aimX = pb.getX() + pb.getWidth() / 2.0;
+                                aimY = pb.getY() + pb.getHeight() / 2.0;
+                            }
+                        }
+                        arrows.add(new Arrow(ax, ay, aimX, aimY, true));
+                    }
+                }
                 updateArrows();
                 combatTick();
                 // Defeating every enemy clears the level and starts the
-                // intermission banner; the next (larger) wave spawns when it
-                // runs out. combatTick may have flipped us to GAME_OVER this
+                // intermission banner; the next (larger, harder) wave spawns
+                // when it runs out. Clearing the final level wins the game
+                // instead. combatTick may have flipped us to GAME_OVER this
                 // tick, so only advance while still PLAYING.
                 if (state == GameState.PLAYING && enemies.isEmpty()) {
                     if (level >= MAX_LEVELS) {
-                        state = GameState.VICTORY;
+                        setState(GameState.VICTORY);
                     } else {
                         levelCleared();
                     }
@@ -239,11 +286,26 @@ class GamePanel extends JPanel {
                 if (bannerTicks <= 0) {
                     level++;
                     spawnWave(level);
-                    state = GameState.PLAYING;
+                    setState(GameState.PLAYING);
                 }
             }
             repaint();
         }).start();
+
+        // The panel opens on the title screen, so start the menu music
+        // immediately.
+        updateMusic(state);
+    }
+
+    // Central point for state changes: swaps the background music whenever the
+    // screen kind changes (menu music vs. game music), so the two tracks are
+    // never audible at the same time.
+    private void setState(GameState s) {
+        if (s == state) {
+            return;
+        }
+        state = s;
+        updateMusic(s);
     }
 
     // Transition from the title screen into gameplay. Clears any held keys so a
@@ -292,7 +354,7 @@ class GamePanel extends JPanel {
         // Recenter the camera on the reset player.
         updateCamera();
 
-        state = GameState.PLAYING;
+        setState(GameState.PLAYING);
         setCursor(Cursor.getDefaultCursor());
         requestFocusInWindow();
         repaint();
@@ -419,7 +481,10 @@ class GamePanel extends JPanel {
         // A ranged character releases the arrow at the "let go" frame of the
         // shot animation (frame 3 of Archer_Shoot) so the projectile leaves the
         // bow exactly as the archer releases it, not during the wind-up frames.
-        // Exactly one arrow is spawned per shot.
+        // Exactly one arrow is spawned per shot. The player's archer always
+        // shoots straight forward (horizontal, in the facing direction); it
+        // does NOT aim at enemies in other vertical lanes, unlike enemy archers
+        // which track the player's body center.
         if (player.isAttacking() && player.isRanged() && !arrowSpawned
                 && player.getCurrentFrame() >= 3) {
             arrowSpawned = true;
@@ -428,7 +493,9 @@ class GamePanel extends JPanel {
                     ? player.getX() + player.getScaledWidth()
                     : player.getX() - size;
             double ay = player.getY() + player.getScaledHeight() / 3.0;
-            arrows.add(new Arrow(ax, ay, player.getDirection()));
+            double aimX = ax + player.getDirection() * 100;
+            double aimY = ay;
+            arrows.add(new Arrow(ax, ay, aimX, aimY, false));
         }
 
         // While the attack is playing, lock movement so the swing reads cleanly.
@@ -608,26 +675,44 @@ class GamePanel extends JPanel {
                 continue;
             }
 
-            // Check for a hit against any living enemy.
-            boolean hit = false;
-            Iterator<Enemy> eit = enemies.iterator();
-            while (eit.hasNext() && !hit) {
-                Enemy en = eit.next();
-                // Use the tight opaque-body rectangle so the arrow only
-                // connects with the visible character, not the empty frame
-                // padding above/below it.
-                Rectangle enemyBody = en.getBodyRectangle();
-                if (enemyBody != null && b.intersects(enemyBody)) {
-                    // Single blow kills the enemy.
-                    eit.remove();
-                    sprites.remove(en);
-                    deadEnemies.add(en);
-                    arrow.kill();
-                    hit = true;
+            if (arrow.isHostile()) {
+                // Enemy arrows strike the player, respecting invincibility
+                // frames so one tick never chains two hits.
+                if (player != null && invincibilityTicks <= 0) {
+                    Rectangle playerBody = player.getBodyRectangle();
+                    if (playerBody != null && b.intersects(playerBody)) {
+                        arrow.kill();
+                        playerHealth--;
+                        invincibilityTicks = INVINCIBILITY_DURATION;
+                        if (playerHealth <= 0) {
+                            setState(GameState.GAME_OVER);
+                        }
+                        it.remove();
+                        continue;
+                    }
                 }
-            }
-            if (hit) {
-                it.remove();
+            } else {
+                // Check for a hit against any living enemy.
+                boolean hit = false;
+                Iterator<Enemy> eit = enemies.iterator();
+                while (eit.hasNext() && !hit) {
+                    Enemy en = eit.next();
+                    // Use the tight opaque-body rectangle so the arrow only
+                    // connects with the visible character, not the empty frame
+                    // padding above/below it.
+                    Rectangle enemyBody = en.getBodyRectangle();
+                    if (enemyBody != null && b.intersects(enemyBody)) {
+                        // Single blow kills the enemy.
+                        eit.remove();
+                        sprites.remove(en);
+                        deadEnemies.add(en);
+                        arrow.kill();
+                        hit = true;
+                    }
+                }
+                if (hit) {
+                    it.remove();
+                }
             }
         }
     }
@@ -691,7 +776,7 @@ class GamePanel extends JPanel {
                         playerHealth--;
                         invincibilityTicks = INVINCIBILITY_DURATION;
                         if (playerHealth <= 0) {
-                            state = GameState.GAME_OVER;
+                            setState(GameState.GAME_OVER);
                         }
                         break; // Only take one hit per tick.
                     }
@@ -764,6 +849,7 @@ class GamePanel extends JPanel {
             paintVictory((Graphics2D) g);
             return;
         }
+
     }
 
     // Draws the in-game world: the camera-translated map, sprites, and the optional
@@ -832,7 +918,7 @@ class GamePanel extends JPanel {
      */
     private void levelCleared() {
         bannerTicks = BANNER_DURATION;
-        state = GameState.LEVEL_CLEAR;
+        setState(GameState.LEVEL_CLEAR);
     }
 
     /*
@@ -841,12 +927,31 @@ class GamePanel extends JPanel {
      * Enemies are scattered on a loose grid of candidate anchor points and
      * each is snapped to the nearest walkable tile via map.findSpawn, so no
      * enemy starts inside water or a building.
+     *
+     * Composition: level 1 is a lone lancer; from level 2 on, Red Warriors
+     * join and their count keeps growing (level 2: 1 of 2, level 4: 2 of 4);
+     * from level 3 on, one Black Archer slot replaces the last lancer of the
+     * wave (level 3: 1 of 3, level 4: 1 of 4), so each cleared level
+     * introduces a measurably harder next wave.
      */
     private void spawnWave(int lvl) {
         if (enemyFactory == null) {
             return;
         }
         int count = lvl; // one more enemy than the previous level
+        // From level 2 on, Red Warriors join the wave and their count keeps
+        // growing (level 2: 1 of 2, level 4: 2 of 4).
+        int redCount = lvl / 2;
+        if (redCount > count) {
+            redCount = count;
+        }
+        // From level 3 on, one slot of the remaining (non-Red) enemies is a
+        // Black Archer (level 3: 1 of 2, level 4: 1 of 2).
+        int archerCount = (lvl >= 3) ? 1 : 0;
+        int lancerCount = count - redCount - archerCount;
+        if (lancerCount < 0) {
+            lancerCount = 0;
+        }
         // Candidate anchor points ordered farthest-first from the player's spawn
         // (the top-left base). Level 1's lone enemy therefore starts on the far
         // side of the map instead of right next to the player, and any extra
@@ -861,7 +966,17 @@ class GamePanel extends JPanel {
             int[] spot = (map != null)
                     ? map.findSpawn(wx, wy, enemyHeight, enemyHeight)
                     : new int[] {wx, wy};
-            Enemy en = enemyFactory.create(spot[0], spot[1]);
+            // Slot order: lancers first, then the Black Archer (if any),
+            // then the Red Warriors.
+            String type;
+            if (i < lancerCount) {
+                type = "lancer";
+            } else if (i < lancerCount + archerCount) {
+                type = "archer";
+            } else {
+                type = "warrior";
+            }
+            Enemy en = enemyFactory.create(spot[0], spot[1], type, lvl);
             allEnemies.add(en);
             enemies.add(en);
             sprites.add(en);
@@ -999,7 +1114,7 @@ class GamePanel extends JPanel {
         // ---- Goal ----
         g.setFont(new Font("SansSerif", Font.PLAIN, Math.max(14, w / 42)));
         FontMetrics gf = g.getFontMetrics();
-        String goal = "Goal: survive and defeat the enemy lancers that hunt you down.";
+        String goal = "Goal: survive. Enemy lancers, Black Archers, and Red Warriors hunt you down - each wave is harder.";
         int goalY = (int) (h * 0.36);
         g.setColor(new Color(220, 230, 235));
         g.drawString(goal, cx - gf.stringWidth(goal) / 2, goalY);

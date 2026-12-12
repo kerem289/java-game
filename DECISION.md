@@ -1,5 +1,22 @@
 Name:                       KEREM EYCE
-My added extra feature:     When you press x, your character changes to another character (yet to be implemented)
+My added extra feature:     When you press q, your character switches between the warrior and the archer (intermittent change, while the game continues)
+
+
+# Oracle Verification Plan (adapted to my project)
+
+| # | Step | Oracle |
+|---|------|--------|
+| 1 | Tile map + player sprite renders | eyes |
+| 2 | WASD / arrow-key movement (camera follows) | eyes (focus trap lives here) |
+| 3 | Collision — walls and buildings block the player | test / run |
+| 4 | Lancer chases + player can be killed (lose) | eyes + run |
+| 5 | Victory after final wave + restart with Enter | run |
+| 6 | Second kind of enemy — Black Archer shoots arrows | test + eyes |
+| 7 | Title screen + level-cleared / wave status banners | eyes |
+| 8 | Levels 2 and 3 — waves scale, Red Warriors join | test / run |
+| 9 | Attack animation + arrow flight and hit effects | eyes |
+| 10 | Twist, part 1: press Q to swap warrior -> archer | eyes + run |
+| 11 | Twist, part 2: press Q again to swap back, mid-game, keeping position and momentum | eyes + run |
 
 A TOUR FOR GRADER
 Requirements                            Where to see it
@@ -7,7 +24,7 @@ Two kinds of opponents              |   Archers and Spear man
 Three kinds of things in the world  |   Walls block you, takedowns gets you to next level, 
 Three stages                        |   Press n to skip to next page
 Animation                           |   Each character has their own set own animations
-Twist                               |   By pressing x, you can change your character type (not yet implemented)
+Twist                               |   By pressing q, you can switch your character between warrior and archer mid-game
 
 
 ### Entry 1 - step "initialize character"
@@ -40,6 +57,18 @@ Prompt: Game works. Fix archer animation. When the arcer uses arrow,  I want the
 Result: ACCEPTED, AI successfully changed archer animation just as I wanted it to be
 Verified by: running main, switching to archer, and using attack feature
 Went Wrong: Archer attack hitbox is bigger than I wanted it to be. Asked Qwen to decrease it later.
+
+## Entry 6 - Adding enemies
+Prompt: Game works. Just like current enemies, I want you to add one last enemy to the game. Move the enemy images into the base folder and animate it accordingly.
+Result: REJECTED, AI added the same enemy type but in a different color
+Verified by: running Main.java and playing
+Went Wrong: AI didn't understand that I wanted a new unique enemy
+
+## Entry 7 - Adding sountrack
+Prompt: I have menu.mp3 and game.mp3 Make sure that menu.mp3 plays in the menu screen and game.mp3 plays while the game is playing. Play only one sound at a time.
+Result: ACCEPTED, successfully implemented sountrack system
+Verified by: running game and listening
+Went Wrong: nothing
 
 images from:
 https://pixelfrog-assets.itch.io/tiny-swords
