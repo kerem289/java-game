@@ -20,6 +20,19 @@ class Enemy extends AnimatedSprite {
     // Distance (center-to-center, in pixels) at which the enemy starts attacking.
     private final double attackRange;
 
+    // --- Ranged (bow) behavior ---
+    // Preferred center-to-center distance the archer tries to hold. A value of
+    // -1 marks a melee enemy; ranged enemies are flagged via isRanged().
+    private double preferredRange = -1;
+    // Farthest distance at which the archer still closes in on the target.
+    private double chaseRange = 0;
+    // Distance at which the archer backs away to restore bow distance.
+    private double backoffRange = 0;
+
+    // True once the archer's current shot animation has released its arrow,
+    // so exactly one projectile is spawned per shot.
+    private boolean shotReleased = false;
+
     // Number of consecutive ticks the target must stay within range before the
     // enemy commits to a swing. Prevents thrusting "too early" the instant the
     // target crosses the threshold while still closing in.
@@ -119,6 +132,50 @@ class Enemy extends AnimatedSprite {
     }
 
     /**
+     * Configures the kiting band for a ranged (bow) enemy. The archer holds
+     * roughly {@code preferred} pixels of distance, closes in whenever the
+     * target drifts beyond {@code chase}, and backs away once the target is
+     * within {@code backoff}. Only meaningful when the enemy is flagged
+     * ranged via {@link #setRanged(boolean)} (inherited from AnimatedSprite).
+     *
+     * @param preferred Preferred center-to-center distance to the target.
+     * @param chase     Farthest distance the archer will run toward the target.
+     * @param backoff   Distance at which the archer starts running away.
+     */
+    public void setRangedBand(double preferred, double chase, double backoff) {
+        this.preferredRange = preferred;
+        this.chaseRange = chase;
+        this.backoffRange = backoff;
+    }
+
+    /**
+     * Asks whether the archer's current shot animation should release an arrow
+     * on this tick. Returns true exactly once per shot, when the animation
+     * reaches the "let go" frame (frame 3 of the shoot sheet, matching the
+     * player archer's release timing). No-op for melee enemies.
+     *
+     * @return true if an arrow should be fired right now.
+     */
+    public boolean releaseShot() {
+        if (!isRanged() || !isAttacking() || shotReleased) {
+            return false;
+        }
+        if (getCurrentFrame() >= 3) {
+            shotReleased = true;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Clears the per-shot release flag. Called by the panel each tick while
+     * the archer is not mid-shot so the next draw can release a fresh arrow.
+     */
+    public void clearShot() {
+        shotReleased = false;
+    }
+
+    /**
      * Reset this enemy to its initial conditions: move it back to its spawn point,
      * face right, stop any ongoing movement/attack, and clear all AI bookkeeping
      * (lock-on dwell, cooldown, and wind-up counters). Used when the game restarts so
@@ -133,6 +190,7 @@ class Enemy extends AnimatedSprite {
         cooldown = 0;
         attackTick = 0;
         hitLandedThisSwing = false;
+        shotReleased = false;
     }
 
     /**
@@ -166,6 +224,7 @@ class Enemy extends AnimatedSprite {
         // wind-up can land a fresh blow.
         attackTick = 0;
         hitLandedThisSwing = false;
+        clearShot();
 
         // Count down cooldown after a swing before re-engaging.
         if (cooldown > 0) {
@@ -183,6 +242,34 @@ class Enemy extends AnimatedSprite {
         double dx = tx - cx;
         double dy = ty - cy;
         double dist = Math.hypot(dx, dy);
+
+        // Ranged enemies use the kiting band instead of closing in to melee:
+        // close from far away, retreat when cornered close, and stand still to
+        // draw and loose an arrow while holding bow distance. They always face
+        // the target so the released arrow flies at it.
+        if (isRanged()) {
+            if (dx != 0) {
+                setDirection(dx > 0 ? 1 : -1);
+            }
+            if (dist > chaseRange) {
+               stepToward(dx, dy, dist, +1);
+            } else if (dist < backoffRange) {
+               stepToward(dx, dy, dist, -1);
+            } else {
+               setMoving(false);
+               rangeTicks++;
+               if (rangeTicks >= lockOnTicks) {
+                   if (attack("attack")) {
+                       attackTick = 0;
+                       hitLandedThisSwing = false;
+                       shotReleased = false;
+                       rangeTicks = 0;
+                       cooldown = attackCooldown;
+                   }
+               }
+            }
+            return;
+        }
 
         // The swing can only connect when the target's VISIBLE-BODY center is
         // inside the enemy's horizontal reach at the enemy's own body level.
@@ -204,25 +291,7 @@ class Enemy extends AnimatedSprite {
         if (dist > attackRange || !inReach) {
             // Chase: normalized direction * speed, facing set by move().
             // Also drop any accumulated lock-on so brief range clips don't trigger.
-            double len = (dist == 0) ? 1 : dist;
-            double vx = (dx / len) * speed;
-            double vy = (dy / len) * speed;
-            // Axis-separated movement so an enemy blocked by water/objects slides
-            // along it instead of walking straight through. If it starts on a
-            // blocked tile, allow movement so it can escape rather than freeze.
-            boolean wasBlocked = blocked();
-            double beforeX = getX();
-            double beforeY = getY();
-            move(vx, 0);
-            if (blocked() && !wasBlocked) {
-                setPosition(beforeX, getY());
-            }
-            move(0, vy);
-            if (blocked() && !wasBlocked) {
-                setPosition(getX(), beforeY);
-            }
-            setMoving(true);
-            rangeTicks = 0;
+            stepToward(dx, dy, dist, +1);
         } else {
             // In reach: stand still and tick the lock-on counter.
             setMoving(false);
@@ -249,6 +318,38 @@ class Enemy extends AnimatedSprite {
     // shifts in a target's opaque-body center between its own animation
     // frames (run vs. attack).
     private static final int VERTICAL_REACH_MARGIN = 24;
+
+    /**
+     * Moves the enemy one tick toward (sign = +1) or away from (sign = -1)
+     * the target, using axis-separated motion so an enemy blocked by
+     * water/objects slides along it instead of walking straight through.
+     * If it starts on a blocked tile, allow movement so it can escape rather
+     * than freeze. Also drops any accumulated lock-on while moving so brief
+     * range clips don't trigger a swing.
+     *
+     * @param dx     Target offset from this enemy's center (x).
+     * @param dy     Target offset from this enemy's center (y).
+     * @param dist   Center-to-center distance (must be > 0).
+     * @param sign   +1 to approach, -1 to retreat.
+     */
+    private void stepToward(double dx, double dy, double dist, int sign) {
+        double len = (dist == 0) ? 1 : dist;
+        double vx = (dx / len) * speed * sign;
+        double vy = (dy / len) * speed * sign;
+        boolean wasBlocked = blocked();
+        double beforeX = getX();
+        double beforeY = getY();
+        move(vx, 0);
+        if (blocked() && !wasBlocked) {
+            setPosition(beforeX, getY());
+        }
+        move(0, vy);
+        if (blocked() && !wasBlocked) {
+            setPosition(getX(), beforeY);
+        }
+        setMoving(true);
+        rangeTicks = 0;
+    }
 
     /**
      * The enemy's effective attack hitbox: its full sprite frame, extended
@@ -307,6 +408,11 @@ class Enemy extends AnimatedSprite {
      * @return true if the blow connects on this tick, false otherwise.
      */
     public boolean tryLandHit() {
+        // Ranged enemies never deal contact damage; their arrows (spawned by
+        // the panel on releaseShot) are what hurt the player.
+        if (isRanged()) {
+            return false;
+        }
         if (!isAttacking() || hitLandedThisSwing) {
             return false;
         }

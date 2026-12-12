@@ -10,6 +10,9 @@ Animation                           |   Each character has their own set own ani
 Twist                               |   By pressing x, you can change your character type (not yet implemented)
 
 
+
+
+
 ### Entry 1 - step "initialize character"
 prompt: I have a simple playable game in main.java and other folders. I downloaded a sprite sheet called as tiny swords. There I want you to use 1 of the characters there instead of the characters coded inside current code (the characters dont exist)
 Result: ACCEPTED. It changed the codebase so that the new character is visible and animated
@@ -40,6 +43,12 @@ Prompt: Game works. Fix archer animation. When the arcer uses arrow,  I want the
 Result: ACCEPTED, AI successfully changed archer animation just as I wanted it to be
 Verified by: running main, switching to archer, and using attack feature
 Went Wrong: Archer attack hitbox is bigger than I wanted it to be. Asked Qwen to decrease it later.
+
+## Entry 6 - Adding enemies
+Prompt: Game works. Just like current enemies, I want you to add one last enemy to the game. Move the enemy images into the base folder and animate it accordingly.
+Result: REJECTED, AI added the same enemy type but in a different color
+Verified by: running Main.java and playing
+Went Wrong: AI didn't understand that I wanted a new unique enemy
 
 images from:
 https://pixelfrog-assets.itch.io/tiny-swords

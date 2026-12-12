@@ -45,19 +45,44 @@ class Arrow {
     private int ticksLeft = LIFETIME;
     // False once the arrow expires or hits something; the panel removes it.
     private boolean alive = true;
+    // True when this arrow belongs to an enemy archer and can damage the
+    // player; player arrows (the default) damage enemies instead.
+    private final boolean hostile;
 
     /**
-     * Creates an arrow at the given world position, flying in the given direction.
+     * Creates a player arrow at the given world position, flying in the
+     * given direction.
      *
      * @param x         World-space x (left edge of the arrow) where it spawns.
      * @param y         World-space y (top edge of the arrow) where it spawns.
      * @param direction 1 for right, -1 for left.
      */
     public Arrow(double x, double y, int direction) {
+        this(x, y, direction, false);
+    }
+
+    /**
+     * Creates an arrow at the given world position, flying in the given
+     * direction, optionally as an enemy projectile.
+     *
+     * @param x         World-space x (left edge of the arrow) where it spawns.
+     * @param y         World-space y (top edge of the arrow) where it spawns.
+     * @param direction 1 for right, -1 for left.
+     * @param hostile   True if the arrow damages the player instead of enemies.
+     */
+    public Arrow(double x, double y, int direction, boolean hostile) {
         this.x = x;
         this.y = y;
         this.direction = (direction < 0) ? -1 : 1;
+        this.hostile = hostile;
         loadImages();
+    }
+
+    /**
+     * @return True if this arrow was fired by an enemy and can hurt the player.
+     */
+    public boolean isHostile() {
+        return hostile;
     }
 
     /**
