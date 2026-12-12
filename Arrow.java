@@ -6,9 +6,12 @@ import java.io.IOException;
 
 /**
  * Arrow class
- * A small ranged projectile fired by the archer. It travels horizontally in the
- * direction it was shot at a fixed speed and disappears once its lifetime
- * (i.e. its total travel distance) is exhausted, or when it strikes an enemy.
+ * A small ranged projectile fired by the archer. It travels in a straight
+ * line along the direction it was aimed at a fixed speed and disappears once
+ * its lifetime (i.e. its total travel distance) is exhausted, or when it
+ * strikes an enemy. Aiming at a target point lets the arrow cross vertical
+ * lanes (the map is top-down), so a shot released from the bow still
+ * connects with a target standing above or below the shooter.
  *
  * The arrow artwork (a 64x64 image) is loaded once, pre-scaled, and pre-flipped
  * so each frame is a cheap 1:1 blit — same technique the sprites use.
@@ -36,10 +39,14 @@ class Arrow {
     private static BufferedImage cachedNormal;
     private static BufferedImage cachedFlipped;
 
-    // Horizontal position; vertical position is fixed (arrows fly straight).
+    // Current world position of the arrow (top-left of its hitbox).
     private double x;
-    private final double y;
-    // 1 = flying right, -1 = flying left.
+    private double y;
+    // Unit flight vector; the arrow travels in a straight line along it so it
+    // can hit a target in a different vertical lane (the map is top-down).
+    private final double vx;
+    private final double vy;
+    // 1 = flying right, -1 = flying left (used only to pick the sprite).
     private final int direction;
     // Remaining lifetime; hits zero when the arrow has traveled its full distance.
     private int ticksLeft = LIFETIME;
@@ -50,8 +57,9 @@ class Arrow {
     private final boolean hostile;
 
     /**
-     * Creates a player arrow at the given world position, flying in the
-     * given direction.
+     * Creates a player arrow at the given world position, flying horizontally
+     * in the given direction (legacy convenience; aimed arrows use the
+     * target-point constructor below).
      *
      * @param x         World-space x (left edge of the arrow) where it spawns.
      * @param y         World-space y (top edge of the arrow) where it spawns.
@@ -62,8 +70,8 @@ class Arrow {
     }
 
     /**
-     * Creates an arrow at the given world position, flying in the given
-     * direction, optionally as an enemy projectile.
+     * Creates an arrow at the given world position, flying horizontally in
+     * the given direction, optionally as an enemy projectile.
      *
      * @param x         World-space x (left edge of the arrow) where it spawns.
      * @param y         World-space y (top edge of the arrow) where it spawns.
@@ -71,9 +79,37 @@ class Arrow {
      * @param hostile   True if the arrow damages the player instead of enemies.
      */
     public Arrow(double x, double y, int direction, boolean hostile) {
+        this(x, y, x + ((direction < 0) ? -1 : 1) * 100, y, hostile);
+    }
+
+    /**
+     * Creates an arrow at the given world position, aimed straight at the
+     * given target point (e.g. the center of the victim's body rectangle).
+     * The arrow flies along the (normalized) vector from its spawn to the
+     * target point, so it connects even when the target is in a different
+     * vertical lane — a purely horizontal flight would sail over/under it.
+     *
+     * @param x        World-space x where the arrow spawns.
+     * @param y        World-space y where the arrow spawns.
+     * @param aimX     World-space x of the point to aim at.
+     * @param aimY     World-space y of the point to aim at.
+     * @param hostile  True if the arrow damages the player instead of enemies.
+     */
+    public Arrow(double x, double y, double aimX, double aimY, boolean hostile) {
         this.x = x;
         this.y = y;
-        this.direction = (direction < 0) ? -1 : 1;
+        double dx = aimX - x;
+        double dy = aimY - y;
+        double len = Math.hypot(dx, dy);
+        if (len > 0) {
+            this.vx = dx / len;
+            this.vy = dy / len;
+        } else {
+            // Degenerate aim point (on top of the bow): fly horizontally.
+            this.vx = 1;
+            this.vy = 0;
+        }
+        this.direction = (this.vx < 0) ? -1 : 1;
         this.hostile = hostile;
         loadImages();
     }
@@ -129,14 +165,16 @@ class Arrow {
     }
 
     /**
-     * Advance the arrow one tick: move it and count down its lifetime.
-     * The arrow disappears automatically once its travel distance is used up.
+     * Advance the arrow one tick: move it along its flight vector and count
+     * down its lifetime. The arrow disappears automatically once its travel
+     * distance is used up.
      */
     public void update() {
         if (!alive) {
             return;
         }
-        x += direction * SPEED;
+        x += vx * SPEED;
+        y += vy * SPEED;
         ticksLeft--;
         if (ticksLeft <= 0) {
             alive = false;
