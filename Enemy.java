@@ -23,13 +23,13 @@ class Enemy extends AnimatedSprite {
     // Number of consecutive ticks the target must stay within range before the
     // enemy commits to a swing. Prevents thrusting "too early" the instant the
     // target crosses the threshold while still closing in.
-    private final int lockOnTicks;
+    private int lockOnTicks;
 
     // Counts how many ticks the target has been continuously within range.
     private int rangeTicks = 0;
 
     // Cooldown ticks to wait after a swing finishes before re-engaging.
-    private final int attackCooldown;
+    private int attackCooldown;
 
     // Remaining cooldown ticks (counts down to 0).
     private int cooldown = 0;
@@ -38,7 +38,7 @@ class Enemy extends AnimatedSprite {
     // can actually connect. This wind-up creates a telegraph window during which the
     // player can attack and kill the enemy first, instead of taking instant contact
     // damage the moment the swing begins.
-    private final int attackWindup;
+    private int attackWindup;
 
     // Counts how many ticks the current attack animation has been playing.
     private int attackTick = 0;
@@ -86,6 +86,36 @@ class Enemy extends AnimatedSprite {
         // frames at speed 8 (~24 ticks total), so the hit must land well inside that
         // window; 12 ticks connects on the 2nd frame while the swing is still playing.
         this.attackWindup = 12;
+    }
+
+    /**
+     * Overrides how many ticks the target must dwell in reach before this enemy
+     * commits to a swing. Lower values make the enemy feel more aggressive.
+     *
+     * @param ticks new lock-on threshold.
+     */
+    public void setLockOnTicks(int ticks) {
+        this.lockOnTicks = ticks;
+    }
+
+    /**
+     * Overrides the pause between swings (ticks) after the attack animation ends.
+     *
+     * @param ticks new cooldown length.
+     */
+    public void setAttackCooldown(int ticks) {
+        this.attackCooldown = ticks;
+    }
+
+    /**
+     * Overrides the wind-up: how many ticks into the attack animation the blow
+     * can connect. Lower values mean less telegraphing, so the enemy is harder
+     * to kill mid-swing.
+     *
+     * @param ticks new wind-up length.
+     */
+    public void setAttackWindup(int ticks) {
+        this.attackWindup = ticks;
     }
 
     /**

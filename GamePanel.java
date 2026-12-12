@@ -30,11 +30,9 @@ class GamePanel extends JPanel {
     // --- Level progression ---
     // Current wave number. Each cleared level advances it by one, and the next
     // wave spawns one more enemy than the previous (level 1 -> 2, level 2 -> 3, ...).
+    // The run is endless: waves keep growing and mixing in faster Red Warriors,
+    // so the game gets increasingly difficult every time a level is cleared.
     private int level = 1;
-
-    // The run is capped: clearing the final level's wave wins the game instead of
-    // spawning another, larger wave.
-    private static final int MAX_LEVELS = 3;
 
     // Ticks remaining on the "Level Cleared" intermission banner. When it hits
     // zero, the timer spawns the next wave and play resumes.
@@ -54,7 +52,13 @@ class GamePanel extends JPanel {
      */
     @FunctionalInterface
     interface EnemyFactory {
-        Enemy create(int x, int y);
+        /**
+         * Creates an enemy of the given type at the given world position.
+         *
+         * @param type  "lancer" or "warrior" (the Red Warrior opponent).
+         * @param level The wave being spawned, so Main can scale stats per level.
+         */
+        Enemy create(int x, int y, String type, int level);
     }
 
     /**
@@ -127,7 +131,7 @@ class GamePanel extends JPanel {
     // High-level screens the panel can show. The game starts on the title
     // screen and only advances to PLAYING once the user starts (Enter/Space or
     // clicking the button). GAME_OVER is shown when health reaches 0.
-    private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER, VICTORY }
+    private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER }
     private GameState state = GameState.TITLE;
 
     // Name of the game, shown large at the top of the title screen.
@@ -161,8 +165,8 @@ class GamePanel extends JPanel {
                     return;
                 }
 
-                // On the game-over or victory screen, Enter or Space restarts.
-                if (state == GameState.GAME_OVER || state == GameState.VICTORY) {
+                // On the game-over screen, Enter or Space restarts.
+                if (state == GameState.GAME_OVER) {
                     if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
                         startGame();
                     }
@@ -224,15 +228,11 @@ class GamePanel extends JPanel {
                 updateArrows();
                 combatTick();
                 // Defeating every enemy clears the level and starts the
-                // intermission banner; the next (larger) wave spawns when it
-                // runs out. combatTick may have flipped us to GAME_OVER this
-                // tick, so only advance while still PLAYING.
+                // intermission banner; the next (larger, harder) wave spawns
+                // when it runs out. combatTick may have flipped us to GAME_OVER
+                // this tick, so only advance while still PLAYING.
                 if (state == GameState.PLAYING && enemies.isEmpty()) {
-                    if (level >= MAX_LEVELS) {
-                        state = GameState.VICTORY;
-                    } else {
-                        levelCleared();
-                    }
+                    levelCleared();
                 }
             } else if (state == GameState.LEVEL_CLEAR) {
                 bannerTicks--;
@@ -760,10 +760,6 @@ class GamePanel extends JPanel {
             return;
         }
 
-        if (state == GameState.VICTORY) {
-            paintVictory((Graphics2D) g);
-            return;
-        }
     }
 
     // Draws the in-game world: the camera-translated map, sprites, and the optional
@@ -847,6 +843,14 @@ class GamePanel extends JPanel {
             return;
         }
         int count = lvl; // one more enemy than the previous level
+        // From level 3 on, Red Warriors join the wave and their share keeps
+        // growing (1 of 3, then 1 of 4, 2 of 5, 2 of 6, 3 of 7, ...), so each
+        // cleared level introduces a measurably harder next wave.
+        int redCount = (lvl >= 3) ? (lvl - 1) / 2 : 0;
+        if (redCount > count) {
+            redCount = count;
+        }
+        int lancerCount = count - redCount;
         // Candidate anchor points ordered farthest-first from the player's spawn
         // (the top-left base). Level 1's lone enemy therefore starts on the far
         // side of the map instead of right next to the player, and any extra
@@ -861,7 +865,9 @@ class GamePanel extends JPanel {
             int[] spot = (map != null)
                     ? map.findSpawn(wx, wy, enemyHeight, enemyHeight)
                     : new int[] {wx, wy};
-            Enemy en = enemyFactory.create(spot[0], spot[1]);
+            // Earlier slots are lancers; the remaining slots are Red Warriors.
+            String type = (i < lancerCount) ? "lancer" : "warrior";
+            Enemy en = enemyFactory.create(spot[0], spot[1], type, lvl);
             allEnemies.add(en);
             enemies.add(en);
             sprites.add(en);
@@ -898,40 +904,6 @@ class GamePanel extends JPanel {
         String wave = "Next wave: " + next + (next == 1 ? " enemy" : " enemies");
         g.setColor(new Color(200, 210, 215));
         g.drawString(wave, cx - nf.stringWidth(wave) / 2, (int) (h * 0.52));
-    }
-
-    /*
-     * Draws the victory overlay shown after the final (capped) level's wave is
-     * cleared: "Victory!" and a restart prompt.
-     */
-    private void paintVictory(Graphics2D g) {
-        int w = getWidth();
-        int h = getHeight();
-        int cx = w / 2;
-
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-
-        g.setColor(new Color(10, 10, 10, 200));
-        g.fillRect(0, 0, w, h);
-
-        g.setFont(new Font("SansSerif", Font.BOLD, Math.max(32, w / 12)));
-        FontMetrics fm = g.getFontMetrics();
-        String msg = "Victory!";
-        g.setColor(new Color(255, 214, 102));
-        g.drawString(msg, cx - fm.stringWidth(msg) / 2, (int) (h * 0.40));
-
-        g.setFont(new Font("SansSerif", Font.PLAIN, Math.max(14, w / 40)));
-        FontMetrics sf = g.getFontMetrics();
-        String sub = "You cleared all " + MAX_LEVELS + " levels.";
-        g.setColor(new Color(220, 230, 235));
-        g.drawString(sub, cx - sf.stringWidth(sub) / 2, (int) (h * 0.47));
-
-        g.setFont(new Font("SansSerif", Font.PLAIN, Math.max(16, w / 38)));
-        FontMetrics rf = g.getFontMetrics();
-        String restart = "Press Enter or Space to play again";
-        g.setColor(new Color(200, 210, 215));
-        g.drawString(restart, cx - rf.stringWidth(restart) / 2, (int) (h * 0.58));
     }
 
     /*
@@ -999,7 +971,7 @@ class GamePanel extends JPanel {
         // ---- Goal ----
         g.setFont(new Font("SansSerif", Font.PLAIN, Math.max(14, w / 42)));
         FontMetrics gf = g.getFontMetrics();
-        String goal = "Goal: survive and defeat the enemy lancers that hunt you down.";
+        String goal = "Goal: survive. Enemy lancers and Red Warriors hunt you down - each wave is harder.";
         int goalY = (int) (h * 0.36);
         g.setColor(new Color(220, 230, 235));
         g.drawString(goal, cx - gf.stringWidth(goal) / 2, goalY);

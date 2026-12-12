@@ -94,18 +94,41 @@ public class Main {
             archer.setRanged(true);
             panel.setAltPlayer(archer);
 
-            // Level waves of enemy Purple Lancers (a different unit type from the
-            // player's Blue Warrior). Each runs slightly slower than the player so it
-            // can be outrun. attackRange 72 scales with the bigger body (was 60 at
-            // height 96). Instead of hard-coding the first wave here, we hand the
-            // panel a factory: it spawns level 1's wave on start, and after the
-            // player clears a level it spawns the next one with an extra enemy.
+            // Level waves of two enemy types: Purple Lancers and Red Warriors
+            // (both different unit types from the player's Blue Warrior). The
+            // panel hands us the wave number so each cleared level can be made
+            // measurably harder:
+            //   - Lancers run 1.2 px/tick, reaching 1.6 by level 6.
+            //   - Red Warriors are faster (2.0, up to 2.4) with a shorter wind-up,
+            //     so they punish hesitation; they appear from level 3 on and make
+            //     up a growing share of each wave.
+            // attackRange 72 scales with the bigger body (was 60 at height 96).
             // findSpawn (called by the panel) snaps each desired spot to the nearest
             // walkable grass tile so an enemy never starts stuck in the lake or a
             // building, using the enemy's display height for the footprint check.
-            panel.setEnemyFactory((x, y) -> {
+            panel.setEnemyFactory((x, y, type, lvl) -> {
+                if ("warrior".equals(type)) {
+                    // Red Warrior: the fast, aggressive type. Shorter wind-up
+                    // (6 ticks) than the lancer's 12, so it punishes hesitation.
+                    // Gains +0.08 px/tick per level (1.8 at level 3, 2.0 at
+                    // level 6, capped at 2.2) - by mid-run it matches the
+                    // player's speed, so kiting gets expensive.
+                    double wSpeed = Math.min(2.2, 1.8 + (lvl - 1) * 0.08);
+                    Enemy e = new Enemy("RedWarrior_Idle.png", "RedWarrior_Run.png",
+                            "RedWarrior_Attack1.png",
+                            map, x, y, ENEMY_HEIGHT, wSpeed, 64);
+                    e.setSpeed(8);
+                    e.setAttackWindup(6);
+                    e.setLockOnTicks(4);
+                    e.setAttackCooldown(14);
+                    return e;
+                }
+                // Purple Lancer: the baseline chaser, gaining +0.06 px/tick per
+                // level (1.2 at level 1, capped at 1.8 so the player can always
+                // outrun them and kite a wave of lancers).
+                double lSpeed = Math.min(1.8, 1.2 + (lvl - 1) * 0.06);
                 Enemy e = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
-                        map, x, y, ENEMY_HEIGHT, 1.2, 72);
+                        map, x, y, ENEMY_HEIGHT, lSpeed, 72);
                 e.setSpeed(8);
                 return e;
             }, ENEMY_HEIGHT);
