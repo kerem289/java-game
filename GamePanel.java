@@ -139,15 +139,13 @@ class GamePanel extends JPanel {
     private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER, VICTORY }
     private GameState state = GameState.TITLE;
 
-    // Background music: menu.wav loops on the title / game-over / victory
-    // screens, game.wav loops while the run is in progress. Only one track
-    // is ever audible at a time.
+    // Background music: a single track (menu.wav) loops for the entire game,
+    // from the title screen through gameplay to the end screens.
     private final MusicPlayer musicPlayer = new MusicPlayer();
 
-    // Starts the music appropriate for the given state (menu vs. game).
+    // Starts the single soundtrack if it is not already playing.
     private void updateMusic(GameState s) {
-        boolean inGame = (s == GameState.PLAYING || s == GameState.LEVEL_CLEAR);
-        musicPlayer.play(inGame ? "game" : "menu");
+        musicPlayer.play("menu");
     }
 
     // Name of the game, shown large at the top of the title screen.
@@ -166,7 +164,7 @@ class GamePanel extends JPanel {
         setBackground(color);
 
         // Track WASD (and arrow keys) presses for continuous movement.
-        // K triggers a one-shot attack; H toggles hitbox debug overlay.
+        // K triggers a one-shot attack; H skips to the next level.
         addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
@@ -175,7 +173,8 @@ class GamePanel extends JPanel {
                 // On the title screen, Enter or Space starts the game and swallows
                 // the press so it does not leak into gameplay input.
                 if (state == GameState.TITLE) {
-                    if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
+                    if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE
+                            || code == KeyEvent.VK_H) {
                         startGame();
                     }
                     return;
@@ -197,7 +196,7 @@ class GamePanel extends JPanel {
                     if (code == KeyEvent.VK_K) {
                         attackQueued = true;
                     } else if (code == KeyEvent.VK_H) {
-                        showHitbox = !showHitbox;
+                        skipLevel();
                     } else if (code == KeyEvent.VK_Q) {
                         switchCharacter();
                     }
@@ -301,14 +300,12 @@ class GamePanel extends JPanel {
             repaint();
         }).start();
 
-        // The panel opens on the title screen, so start the menu music
-        // immediately.
+        // Start the single soundtrack immediately.
         updateMusic(state);
     }
 
-    // Central point for state changes: swaps the background music whenever the
-    // screen kind changes (menu music vs. game music), so the two tracks are
-    // never audible at the same time.
+    // Central point for state changes: keeps the single soundtrack running
+    // across all screens.
     private void setState(GameState s) {
         if (s == state) {
             return;
@@ -953,6 +950,32 @@ class GamePanel extends JPanel {
     }
 
     /*
+     * H key: skip the current level. All remaining enemies and arrows are
+     * removed, and the run advances immediately: the level-clear banner runs
+     * (or, on the final level, the game is won right away). While the banner
+     * is already showing, H just ends the countdown so the next level loads
+     * instantly.
+     */
+    private void skipLevel() {
+        if (state == GameState.LEVEL_CLEAR) {
+            bannerTicks = 0;
+            return;
+        }
+        if (state != GameState.PLAYING) {
+            return;
+        }
+        while (!enemies.isEmpty()) {
+            Enemy en = enemies.remove(0);
+            sprites.remove(en);
+            deadEnemies.add(en);
+        }
+        arrows.clear();
+        // Let the main timer resolve the advance: it detects the empty wave
+        // and either shows the level-clear banner or ends the run with
+        // VICTORY on the final level.
+    }
+
+    /*
      * Spawns the wave for the given level number. The wave size grows by one
      * enemy per level: level 1 -> 1, level 2 -> 2, level 3 -> 3, and so on.
      * Enemies are scattered on a loose grid of candidate anchor points and
@@ -1158,7 +1181,7 @@ class GamePanel extends JPanel {
                 "  Move   -  W A S D  /  Arrow Keys",
                 "  Attack -  K",
                 "  Swap   -  Q (warrior <-> archer)",
-                "  Hitbox -  H (toggle debug overlay)",
+                "  Skip   -  H (skip to next level)",
         };
         int ctrlStartY = (int) (h * 0.46);
         int lineH = cf.getHeight() + 4;
