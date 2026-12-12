@@ -481,11 +481,10 @@ class GamePanel extends JPanel {
         // A ranged character releases the arrow at the "let go" frame of the
         // shot animation (frame 3 of Archer_Shoot) so the projectile leaves the
         // bow exactly as the archer releases it, not during the wind-up frames.
-        // Exactly one arrow is spawned per shot. The arrow is aimed at the
-        // nearest enemy standing in front of the archer, so it flies in a
-        // straight line at that enemy's body even when it is in a different
-        // vertical lane (a purely horizontal flight would sail over/under).
-        // With no enemy in front, it defaults to a horizontal shot.
+        // Exactly one arrow is spawned per shot. The player's archer always
+        // shoots straight forward (horizontal, in the facing direction); it
+        // does NOT aim at enemies in other vertical lanes, unlike enemy archers
+        // which track the player's body center.
         if (player.isAttacking() && player.isRanged() && !arrowSpawned
                 && player.getCurrentFrame() >= 3) {
             arrowSpawned = true;
@@ -496,26 +495,6 @@ class GamePanel extends JPanel {
             double ay = player.getY() + player.getScaledHeight() / 3.0;
             double aimX = ax + player.getDirection() * 100;
             double aimY = ay;
-            double pcx = player.getX() + player.getScaledWidth() / 2.0;
-            double best = Double.MAX_VALUE;
-            for (Enemy en : enemies) {
-                Rectangle eb = en.getBodyRectangle();
-                if (eb == null) {
-                    continue;
-                }
-                double ecx = eb.getX() + eb.getWidth() / 2.0;
-                double d = (player.getDirection() == 1) ? (ecx - pcx) : (pcx - ecx);
-                if (d <= 0) {
-                    continue; // only enemies in the facing direction
-                }
-                double dist = Math.hypot(ecx - pcx,
-                        eb.getY() + eb.getHeight() / 2.0 - ay);
-                if (dist < best) {
-                    best = dist;
-                    aimX = ecx;
-                    aimY = eb.getY() + eb.getHeight() / 2.0;
-                }
-            }
             arrows.add(new Arrow(ax, ay, aimX, aimY, false));
         }
 
