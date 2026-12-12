@@ -94,27 +94,21 @@ public class Main {
             archer.setRanged(true);
             panel.setAltPlayer(archer);
 
-            // Spawn enemy Purple Lancers (a different unit type from the player's
-            // Blue Warrior). Each runs slightly slower than the player so it can be
-            // outrun. speed = pixels/tick; attackRange = center-to-center melee
-            // distance. The range is tight so a lancer only commits to a thrust once
-            // it is genuinely close (fixes the "swings too early" behavior). findSpawn
-            // snaps each desired spot to the nearest walkable grass tile so an enemy
-            // never starts stuck inside the lake or a building.
-            // findSpawn uses the enemy's display height so the walkable-tile
-            // check matches the sprite's real footprint.
-            int[] s1 = map.findSpawn(600, 225, ENEMY_HEIGHT, ENEMY_HEIGHT);
-            // attackRange 72 scales with the bigger body (was 60 at height 96).
-            Enemy e1 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
-                    map, s1[0], s1[1], ENEMY_HEIGHT, 1.2, 72);
-            e1.setSpeed(8);
-            panel.addEnemy(e1);
-
-            int[] s2 = map.findSpawn(500, 450, ENEMY_HEIGHT, ENEMY_HEIGHT);
-            Enemy e2 = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
-                    map, s2[0], s2[1], ENEMY_HEIGHT, 1.0, 72);
-            e2.setSpeed(8);
-            panel.addEnemy(e2);
+            // Level waves of enemy Purple Lancers (a different unit type from the
+            // player's Blue Warrior). Each runs slightly slower than the player so it
+            // can be outrun. attackRange 72 scales with the bigger body (was 60 at
+            // height 96). Instead of hard-coding the first wave here, we hand the
+            // panel a factory: it spawns level 1's wave on start, and after the
+            // player clears a level it spawns the next one with an extra enemy.
+            // findSpawn (called by the panel) snaps each desired spot to the nearest
+            // walkable grass tile so an enemy never starts stuck in the lake or a
+            // building, using the enemy's display height for the footprint check.
+            panel.setEnemyFactory((x, y) -> {
+                Enemy e = new Enemy("Lancer_Idle.png", "Lancer_Run.png", "Lancer_Attack.png",
+                        map, x, y, ENEMY_HEIGHT, 1.2, 72);
+                e.setSpeed(8);
+                return e;
+            }, ENEMY_HEIGHT);
 
             // Set up the frame parameters and make visible
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);

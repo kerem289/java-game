@@ -24,8 +24,45 @@ class GamePanel extends JPanel {
     // A list that contains the sprites to be animated
     private final ArrayList<Sprite> sprites;
 
-    // Enemy sprites that chase and attack the player
+    // Enemy sprites that chase and attack the player (the active wave).
     private final ArrayList<Enemy> enemies = new ArrayList<>();
+
+    // --- Level progression ---
+    // Current wave number. Each cleared level advances it by one, and the next
+    // wave spawns one more enemy than the previous (level 1 -> 2, level 2 -> 3, ...).
+    private int level = 1;
+
+    // Ticks remaining on the "Level Cleared" intermission banner. When it hits
+    // zero, the timer spawns the next wave and play resumes.
+    private int bannerTicks = 0;
+    private static final int BANNER_DURATION = 150; // ~2.5 s at 60 fps
+
+    // Factory Main supplies so the panel can mint fresh enemies for each wave
+    // without hard-coding enemy details here.
+    private EnemyFactory enemyFactory;
+
+    // Display height of spawned enemies, used to size findSpawn footprint checks.
+    private int enemyHeight = 96;
+
+    /**
+     * Creates a new enemy at the given world position. Supplied by Main so the
+     * panel can build level waves with the project's enemy configuration.
+     */
+    @FunctionalInterface
+    interface EnemyFactory {
+        Enemy create(int x, int y);
+    }
+
+    /**
+     * Registers the factory used to spawn enemies for each level wave.
+     *
+     * @param factory       Builds an enemy at the requested world position.
+     * @param displayHeight The enemy's display height (for walkable-tile checks).
+     */
+    public void setEnemyFactory(EnemyFactory factory, int displayHeight) {
+        this.enemyFactory = factory;
+        this.enemyHeight = displayHeight;
+    }
 
     // Enemies killed during this run; restored on restart.
     private final ArrayList<Enemy> deadEnemies = new ArrayList<>();
@@ -86,7 +123,7 @@ class GamePanel extends JPanel {
     // High-level screens the panel can show. The game starts on the title
     // screen and only advances to PLAYING once the user starts (Enter/Space or
     // clicking the button). GAME_OVER is shown when health reaches 0.
-    private enum GameState { TITLE, PLAYING, GAME_OVER }
+    private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER }
     private GameState state = GameState.TITLE;
 
     // Name of the game, shown large at the top of the title screen.
@@ -182,6 +219,20 @@ class GamePanel extends JPanel {
                 }
                 updateArrows();
                 combatTick();
+                // Defeating every enemy clears the level and starts the
+                // intermission banner; the next (larger) wave spawns when it
+                // runs out. combatTick may have flipped us to GAME_OVER this
+                // tick, so only advance while still PLAYING.
+                if (state == GameState.PLAYING && enemies.isEmpty()) {
+                    levelCleared();
+                }
+            } else if (state == GameState.LEVEL_CLEAR) {
+                bannerTicks--;
+                if (bannerTicks <= 0) {
+                    level++;
+                    spawnWave(level);
+                    state = GameState.PLAYING;
+                }
             }
             repaint();
         }).start();
@@ -216,20 +267,19 @@ class GamePanel extends JPanel {
             altPlayer.resetAnimationState();
         }
 
-        // Full enemy reset: return every enemy to its spawn and rebuild the active
-        // sprite/enemy lists so a new run starts exactly like the first one.
-        for (Enemy en : allEnemies) {
-            en.resetToSpawn();
-        }
-        enemies.clear();
-        enemies.addAll(allEnemies);
+        // Full enemy reset: a new run always starts at level 1 with a fresh
+        // first wave, so drop every enemy from the previous run and re-spawn
+        // wave 1 through the factory.
         sprites.clear();
         if (player != null) {
             sprites.add(player);
         }
-        sprites.addAll(allEnemies);
+        enemies.clear();
         deadEnemies.clear();
+        allEnemies.clear();
         arrows.clear();
+        level = 1;
+        spawnWave(level);
 
         // Recenter the camera on the reset player.
         updateCamera();
@@ -689,12 +739,18 @@ class GamePanel extends JPanel {
             return;
         }
 
+        // During the level-clear intermission the world is painted (frozen),
+        // then the banner is layered on top in screen space.
+        paintGame(g);
+        if (state == GameState.LEVEL_CLEAR) {
+            paintLevelClear((Graphics2D) g);
+            return;
+        }
+
         if (state == GameState.GAME_OVER) {
             paintGameOver((Graphics2D) g);
             return;
         }
-
-        paintGame(g);
     }
 
     // Draws the in-game world: the camera-translated map, sprites, and the optional
@@ -754,6 +810,77 @@ class GamePanel extends JPanel {
 
         // HUD in screen space (not affected by camera).
         drawHUD((Graphics2D) g);
+    }
+
+    /*
+     * Entered when every enemy of the current wave is dead: show the
+     * "Level Cleared" banner for a short intermission, then advance to the
+     * next level whose wave has one more enemy.
+     */
+    private void levelCleared() {
+        bannerTicks = BANNER_DURATION;
+        state = GameState.LEVEL_CLEAR;
+    }
+
+    /*
+     * Spawns the wave for the given level number. The wave size grows by one
+     * enemy per level: level 1 -> 1, level 2 -> 2, level 3 -> 3, and so on.
+     * Enemies are scattered on a loose grid of candidate anchor points and
+     * each is snapped to the nearest walkable tile via map.findSpawn, so no
+     * enemy starts inside water or a building.
+     */
+    private void spawnWave(int lvl) {
+        if (enemyFactory == null) {
+            return;
+        }
+        int count = lvl; // one more enemy than the previous level
+        int[] anchorX = {120, 480, 840};
+        int[] anchorY = {120, 360, 600};
+        for (int i = 0; i < count; i++) {
+            int ax = anchorX[i % anchorX.length];
+            int ay = anchorY[i % anchorY.length];
+            int wx = (map != null) ? ax : 400;
+            int wy = (map != null) ? ay : 300;
+            int[] spot = (map != null)
+                    ? map.findSpawn(wx, wy, enemyHeight, enemyHeight)
+                    : new int[] {wx, wy};
+            Enemy en = enemyFactory.create(spot[0], spot[1]);
+            allEnemies.add(en);
+            enemies.add(en);
+            sprites.add(en);
+        }
+        updateCamera();
+    }
+
+    /*
+     * Draws the level-clear intermission overlay on top of the frozen world:
+     * "Level N cleared" and the size of the incoming wave, so the player can
+     * see the difficulty climbing.
+     */
+    private void paintLevelClear(Graphics2D g) {
+        int w = getWidth();
+        int h = getHeight();
+        int cx = w / 2;
+
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        // Soft dark veil so the text stands out over the world.
+        g.setColor(new Color(10, 10, 10, 140));
+        g.fillRect(0, 0, w, h);
+
+        g.setFont(new Font("SansSerif", Font.BOLD, Math.max(30, w / 14)));
+        FontMetrics fm = g.getFontMetrics();
+        String msg = "Level " + level + " Cleared!";
+        g.setColor(new Color(255, 214, 102));
+        g.drawString(msg, cx - fm.stringWidth(msg) / 2, (int) (h * 0.42));
+
+        g.setFont(new Font("SansSerif", Font.PLAIN, Math.max(16, w / 34)));
+        FontMetrics nf = g.getFontMetrics();
+        int next = level + 1;
+        String wave = "Next wave: " + next + (next == 1 ? " enemy" : " enemies");
+        g.setColor(new Color(200, 210, 215));
+        g.drawString(wave, cx - nf.stringWidth(wave) / 2, (int) (h * 0.52));
     }
 
     /*
