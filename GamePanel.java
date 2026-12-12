@@ -285,7 +285,16 @@ class GamePanel extends JPanel {
                 bannerTicks--;
                 if (bannerTicks <= 0) {
                     level++;
+                    // Each level starts on a freshly regenerated map (done in
+                    // place so the enemies' collision references stay valid).
+                    // The field layout may change under the player's feet, so
+                    // everyone is returned to the (constant) base spawn first.
+                    if (map != null) {
+                        map.regenerate(level);
+                    }
+                    resetPlayersToBase();
                     spawnWave(level);
+                    updateCamera();
                     setState(GameState.PLAYING);
                 }
             }
@@ -349,6 +358,10 @@ class GamePanel extends JPanel {
         allEnemies.clear();
         arrows.clear();
         level = 1;
+        // A new run begins on a fresh level-1 map.
+        if (map != null) {
+            map.regenerate(1);
+        }
         spawnWave(level);
 
         // Recenter the camera on the reset player.
@@ -447,6 +460,24 @@ class GamePanel extends JPanel {
     // map's collision grid constrains movement.
     public void setMap(GameMap m) {
         this.map = m;
+    }
+
+    // Park the active player (and the alternate, if it exists) back at the base
+    // spawn and clear any movement/attack state. Used when the map is regenerated
+    // under their feet, since their previous position may now be blocked.
+    private void resetPlayersToBase() {
+        if (player != null) {
+            player.setPosition(playerSpawnX, playerSpawnY);
+            player.setDirection(1);
+            player.setMoving(false);
+            player.resetAnimationState();
+        }
+        if (altPlayer != null && altPlayer != player) {
+            altPlayer.setPosition(playerSpawnX, playerSpawnY);
+            altPlayer.setDirection(1);
+            altPlayer.setMoving(false);
+            altPlayer.resetAnimationState();
+        }
     }
 
     // Method to add sprites to the game panel
