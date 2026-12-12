@@ -1,0 +1,306 @@
+/**
+ * Enemy class
+ * A simple AI-driven AnimatedSprite. The enemy chases a target (the player)
+ * while out of melee range and plays its "run" animation. Once it is close
+ * enough, it stops and triggers a one-shot "attack" animation. After the
+ * attack finishes it resumes chasing, producing a repeating chase/attack
+ * behavior pattern.
+ *
+ * @author Purdue CS
+ * @version November 29, 2026
+ */
+class Enemy extends AnimatedSprite {
+
+    // The world this enemy collides against; may be null for an open arena.
+    private final GameMap map;
+
+    // Pixels the enemy moves per update tick while chasing.
+    private final double speed;
+
+    // Distance (center-to-center, in pixels) at which the enemy starts attacking.
+    private final double attackRange;
+
+    // Number of consecutive ticks the target must stay within range before the
+    // enemy commits to a swing. Prevents thrusting "too early" the instant the
+    // target crosses the threshold while still closing in.
+    private final int lockOnTicks;
+
+    // Counts how many ticks the target has been continuously within range.
+    private int rangeTicks = 0;
+
+    // Cooldown ticks to wait after a swing finishes before re-engaging.
+    private final int attackCooldown;
+
+    // Remaining cooldown ticks (counts down to 0).
+    private int cooldown = 0;
+
+    // Number of ticks the enemy must spend in its attack animation before the blow
+    // can actually connect. This wind-up creates a telegraph window during which the
+    // player can attack and kill the enemy first, instead of taking instant contact
+    // damage the moment the swing begins.
+    private final int attackWindup;
+
+    // Counts how many ticks the current attack animation has been playing.
+    private int attackTick = 0;
+
+    // Ensures a single swing deals damage at most once (the moment it connects).
+    private boolean hitLandedThisSwing = false;
+
+    // Original spawn location, captured at construction so the enemy can be reset to
+    // its starting position and state when the game restarts.
+    private final double spawnX;
+    private final double spawnY;
+
+    /**
+     * Creates an enemy backed by the given sprite-sheet animations.
+     *
+     * @param idlePath  Path to the idle sprite sheet.
+     * @param runPath   Path to the run sprite sheet.
+     * @param attackPath Path to the (one-shot) attack sprite sheet.
+     * @param map       The world to collide against (may be null).
+     * @param x         Starting x position.
+     * @param y         Starting y position.
+     * @param displayHeight Rendered height; width scales proportionally.
+     * @param speed     Chase speed in pixels per tick.
+     * @param attackRange Distance at which the enemy begins attacking.
+     */
+    public Enemy(String idlePath, String runPath, String attackPath, GameMap map,
+                 int x, int y, int displayHeight, double speed, double attackRange) {
+        super(idlePath, "idle", x, y, displayHeight);
+        this.spawnX = x;
+        this.spawnY = y;
+        addAnimation("run", runPath, displayHeight);
+        addAnimation("attack", attackPath, displayHeight);
+        setStateAnimations("idle", "run");
+        setNonLooping("attack");
+        this.map = map;
+        this.speed = speed;
+        this.attackRange = attackRange;
+        // Require the target to stay in range for ~6 ticks (~100ms) before swinging,
+        // and pause ~18 ticks (~300ms) between swings. This makes the lancers feel
+        // deliberate instead of twitchy.
+        this.lockOnTicks = 6;
+        this.attackCooldown = 18;
+        // Telegraph the swing for ~12 ticks (~200ms) before the hit lands so the player
+        // can react and kill the lancer mid-wind-up. The lancer attack animation is 3
+        // frames at speed 8 (~24 ticks total), so the hit must land well inside that
+        // window; 12 ticks connects on the 2nd frame while the swing is still playing.
+        this.attackWindup = 12;
+    }
+
+    /**
+     * Reset this enemy to its initial conditions: move it back to its spawn point,
+     * face right, stop any ongoing movement/attack, and clear all AI bookkeeping
+     * (lock-on dwell, cooldown, and wind-up counters). Used when the game restarts so
+     * a fresh run begins exactly like the first, regardless of how far the enemy had
+     * wandered or whether it had been killed previously.
+     */
+    public void resetToSpawn() {
+        setPosition(spawnX, spawnY);
+        setDirection(1);
+        setMoving(false);
+        rangeTicks = 0;
+        cooldown = 0;
+        attackTick = 0;
+        hitLandedThisSwing = false;
+    }
+
+    /**
+     * Advances the enemy's behavior by one tick toward the given target.
+     * The enemy approaches the target until it is within {@link #attackRange};
+     * once in range it must hold position for {@link #lockOnTicks} before
+     * committing to a swing, then waits {@link #attackCooldown} ticks after the
+     * swing finishes before re-engaging. Movement is skipped while an attack is
+     * in progress so the swing animation reads cleanly.
+     *
+     * @param target The sprite the enemy pursues (usually the player).
+     */
+    public void updateAI(AnimatedSprite target) {
+        if (target == null) {
+            setMoving(false);
+            return;
+        }
+
+        // Freeze movement during an active attack; reset dwell counter so the
+        // enemy re-locks-on after each swing instead of chaining instantly.
+        if (isAttacking()) {
+            // Count the wind-up ticks for this swing so tryLandHit() can decide when
+            // the blow is eligible to connect.
+            attackTick++;
+            setMoving(false);
+            rangeTicks = 0;
+            return;
+        }
+
+        // Not attacking (cooldown or idle): reset the per-swing hit state so the next
+        // wind-up can land a fresh blow.
+        attackTick = 0;
+        hitLandedThisSwing = false;
+
+        // Count down cooldown after a swing before re-engaging.
+        if (cooldown > 0) {
+            cooldown--;
+            setMoving(false);
+            return;
+        }
+
+        // Use sprite centers so range is independent of sprite size.
+        double cx = getX() + getScaledWidth() / 2.0;
+        double cy = getY() + getScaledHeight() / 2.0;
+        double tx = target.getX() + target.getScaledWidth() / 2.0;
+        double ty = target.getY() + target.getScaledHeight() / 2.0;
+
+        double dx = tx - cx;
+        double dy = ty - cy;
+        double dist = Math.hypot(dx, dy);
+
+        // The swing can only connect when the target's VISIBLE-BODY center is
+        // inside the enemy's horizontal reach at the enemy's own body level.
+        // This is the exact same point the damage check in GamePanel tests
+        // (target body center vs. reach box), so a committed swing is
+        // guaranteed to land if the player does not move — and the enemy
+        // never swings at air when the player is above or below its reach.
+        // Note: the frame centers (tx/ty) above must NOT be used here; the
+        // padded sprite frame center is offset from the opaque body center
+        // (e.g. empty ground below the feet), which caused whiffed swings.
+        java.awt.Rectangle targetBody = target.getBodyRectangle();
+        java.awt.Rectangle reach = getAttackReachBox(target);
+        boolean inReach = false;
+        if (reach != null && targetBody != null) {
+            inReach = reach.contains(targetBody.x + targetBody.width / 2,
+                                     targetBody.y + targetBody.height / 2);
+        }
+
+        if (dist > attackRange || !inReach) {
+            // Chase: normalized direction * speed, facing set by move().
+            // Also drop any accumulated lock-on so brief range clips don't trigger.
+            double len = (dist == 0) ? 1 : dist;
+            double vx = (dx / len) * speed;
+            double vy = (dy / len) * speed;
+            // Axis-separated movement so an enemy blocked by water/objects slides
+            // along it instead of walking straight through. If it starts on a
+            // blocked tile, allow movement so it can escape rather than freeze.
+            boolean wasBlocked = blocked();
+            double beforeX = getX();
+            double beforeY = getY();
+            move(vx, 0);
+            if (blocked() && !wasBlocked) {
+                setPosition(beforeX, getY());
+            }
+            move(0, vy);
+            if (blocked() && !wasBlocked) {
+                setPosition(getX(), beforeY);
+            }
+            setMoving(true);
+            rangeTicks = 0;
+        } else {
+            // In reach: stand still and tick the lock-on counter.
+            setMoving(false);
+            rangeTicks++;
+            if (rangeTicks >= lockOnTicks) {
+                // attack() returns false if not actually started, but since
+                // we already checked isAttacking() above, a true here begins
+                // the swing.
+                if (attack("attack")) {
+                    // Begin a fresh wind-up for this swing.
+                    attackTick = 0;
+                    hitLandedThisSwing = false;
+                    rangeTicks = 0;
+                    cooldown = attackCooldown;
+                }
+            }
+        }
+    }
+
+    // Vertical margin (in pixels) added above and below the enemy's sprite
+    // frame when building the attack reach box. The map is top-down, so a
+    // target a tile or so above/below the enemy is still on the same ground
+    // and can be struck. The margin makes the box robust against the small
+    // shifts in a target's opaque-body center between its own animation
+    // frames (run vs. attack).
+    private static final int VERTICAL_REACH_MARGIN = 24;
+
+    /**
+     * The enemy's effective attack hitbox: its full sprite frame, extended
+     * by {@link #attackRange} beyond the edge facing the target, plus a
+     * {@link #VERTICAL_REACH_MARGIN} band above and below the frame.
+     *
+     * <p>The box spans the enemy's own frame as well, so a target whose body
+     * center is within {@link #attackRange} of the enemy's center is always
+     * inside — and because the enemy only swings when the center-to-center
+     * distance is at most {@link #attackRange}, a committed swing is
+     * guaranteed to connect if the target does not move.
+     *
+     * <p>Importantly, this uses the sprite's stable frame position and size
+     * ({@code getX/getY/getScaledWidth/getScaledHeight}) rather than the
+     * animation-dependent {@link #getBodyRectangle()}, so the box is
+     * <em>identical</em> at swing-decision time (idle/run animation) and at
+     * hit-land time (attack animation). This eliminates the class of bug
+     * where the opaque-body bounds shift between frames and a valid swing
+     * whiffs.
+     *
+     * @param target The sprite to measure reach toward (usually the player).
+     * @return The reach rectangle in world space, or null if the target's
+     *         body is unavailable.
+     */
+    public java.awt.Rectangle getAttackReachBox(AnimatedSprite target) {
+        if (target == null) {
+            return null;
+        }
+        java.awt.Rectangle targetBody = target.getBodyRectangle();
+        if (targetBody == null) {
+            return null;
+        }
+        double ecx = getX() + getScaledWidth() / 2.0;
+        double tcx = targetBody.getX() + targetBody.getWidth() / 2.0;
+        int dir = (tcx < ecx) ? -1 : 1;
+        int bx = (int) Math.round(getX());
+        int by = (int) Math.round(getY());
+        int bw = (int) Math.round(getScaledWidth());
+        int bh = (int) Math.round(getScaledHeight());
+        int reach = Math.max(1, (int) Math.round(attackRange));
+        int x = (dir == 1) ? bx : bx - reach;
+        int w = bw + reach;
+        int y = by - VERTICAL_REACH_MARGIN;
+        int h = bh + 2 * VERTICAL_REACH_MARGIN;
+        return new java.awt.Rectangle(x, y, w, h);
+    }
+
+    /**
+     * Signals whether this enemy's current attack should deal damage on this tick.
+     * Returns true exactly once per swing, and only after the wind-up delay
+     * ({@link #attackWindup}) has elapsed while the attack animation is playing.
+     * Because the swing is telegraphed for a noticeable window before it connects,
+     * the player has a fair chance to strike the enemy down first. The caller is
+     * still responsible for checking range/overlap before applying damage.
+     *
+     * @return true if the blow connects on this tick, false otherwise.
+     */
+    public boolean tryLandHit() {
+        if (!isAttacking() || hitLandedThisSwing) {
+            return false;
+        }
+        if (attackTick >= attackWindup) {
+            hitLandedThisSwing = true;
+            return true;
+        }
+        return false;
+    }
+    
+        /**
+         * True if any part of this enemy's body stands on a blocked tile in the
+         * world map. Delegating to GameMap.isBodyBlocked tests the sprite's full
+         * (inset) box against every tile it overlaps, so walls block the enemy from
+         * all four directions — including from below. Always false when no map is
+         * installed.
+         *
+         * @return whether the current position is non-walkable.
+         */
+        private boolean blocked() {
+            if (map == null) {
+                return false;
+            }
+            return map.isBodyBlocked(getX(), getY(),
+                    getScaledWidth(), getScaledHeight());
+        }
+    }
