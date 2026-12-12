@@ -139,6 +139,17 @@ class GamePanel extends JPanel {
     private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER, VICTORY }
     private GameState state = GameState.TITLE;
 
+    // Background music: menu.wav loops on the title / game-over / victory
+    // screens, game.wav loops while the run is in progress. Only one track
+    // is ever audible at a time.
+    private final MusicPlayer musicPlayer = new MusicPlayer();
+
+    // Starts the music appropriate for the given state (menu vs. game).
+    private void updateMusic(GameState s) {
+        boolean inGame = (s == GameState.PLAYING || s == GameState.LEVEL_CLEAR);
+        musicPlayer.play(inGame ? "game" : "menu");
+    }
+
     // Name of the game, shown large at the top of the title screen.
     private static final String GAME_NAME = "The Courageous Shall Survive";
 
@@ -265,7 +276,7 @@ class GamePanel extends JPanel {
                 // tick, so only advance while still PLAYING.
                 if (state == GameState.PLAYING && enemies.isEmpty()) {
                     if (level >= MAX_LEVELS) {
-                        state = GameState.VICTORY;
+                        setState(GameState.VICTORY);
                     } else {
                         levelCleared();
                     }
@@ -275,11 +286,26 @@ class GamePanel extends JPanel {
                 if (bannerTicks <= 0) {
                     level++;
                     spawnWave(level);
-                    state = GameState.PLAYING;
+                    setState(GameState.PLAYING);
                 }
             }
             repaint();
         }).start();
+
+        // The panel opens on the title screen, so start the menu music
+        // immediately.
+        updateMusic(state);
+    }
+
+    // Central point for state changes: swaps the background music whenever the
+    // screen kind changes (menu music vs. game music), so the two tracks are
+    // never audible at the same time.
+    private void setState(GameState s) {
+        if (s == state) {
+            return;
+        }
+        state = s;
+        updateMusic(s);
     }
 
     // Transition from the title screen into gameplay. Clears any held keys so a
@@ -328,7 +354,7 @@ class GamePanel extends JPanel {
         // Recenter the camera on the reset player.
         updateCamera();
 
-        state = GameState.PLAYING;
+        setState(GameState.PLAYING);
         setCursor(Cursor.getDefaultCursor());
         requestFocusInWindow();
         repaint();
@@ -680,7 +706,7 @@ class GamePanel extends JPanel {
                         playerHealth--;
                         invincibilityTicks = INVINCIBILITY_DURATION;
                         if (playerHealth <= 0) {
-                            state = GameState.GAME_OVER;
+                            setState(GameState.GAME_OVER);
                         }
                         it.remove();
                         continue;
@@ -771,7 +797,7 @@ class GamePanel extends JPanel {
                         playerHealth--;
                         invincibilityTicks = INVINCIBILITY_DURATION;
                         if (playerHealth <= 0) {
-                            state = GameState.GAME_OVER;
+                            setState(GameState.GAME_OVER);
                         }
                         break; // Only take one hit per tick.
                     }
@@ -913,7 +939,7 @@ class GamePanel extends JPanel {
      */
     private void levelCleared() {
         bannerTicks = BANNER_DURATION;
-        state = GameState.LEVEL_CLEAR;
+        setState(GameState.LEVEL_CLEAR);
     }
 
     /*
