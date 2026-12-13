@@ -303,18 +303,28 @@ class GameMap {
     }
 
     // Insets (fractions of the sprite size) applied when building a sprite's
-    // collision box. They keep the box on the character's body rather than the
-    // tips of its hair or outstretched arms (the art frames have transparent
-    // margins), while still blocking well before the body overlaps a wall tile.
+    // collision box. Every edge of the box must line up with the VISIBLE body
+    // of the art, otherwise the character stops at a different distance from
+    // the wall depending on which direction it approaches from.
     //
-    // The Tiny Swords frames carry a transparent band above the head and,
-    // importantly, below the feet. If the box is not inset on the bottom, its
-    // lower edge sits ~28px beneath the visible feet, so a character moving DOWN
-    // into a wall ("approaching from the top") is stopped while its feet are still
-    // a full tile above the wall. BOX_INSET_BOTTOM pulls the box's bottom edge up
-    // to the visible feet line so the feet rest exactly at the wall's base.
-    private static final double BOX_INSET_X = 0.20;
-    private static final double BOX_INSET_TOP = 0.15;
+    // The Tiny Swords frames carry transparent bands around the body. Measuring
+    // the opaque pixels of every frame used in-game (Warrior/Archer/RedWarrior
+    // at 96px: top ~24-26%, bottom ~29%, sides ~28-30%) gives the values below.
+    //
+    // Each inset therefore corresponds to one approach direction:
+    //  - BOX_INSET_BOTTOM (0.29) -> the visible feet line. A character moving
+    //    DOWN into a wall ("approaching from the top") is stopped exactly at
+    //    the wall's base. Without it the box would extend ~28px below the feet
+    //    and stop a full tile too early.
+    //  - BOX_INSET_TOP (0.25) -> the top of the visible head. A character
+    //    moving UP into a wall is stopped when its head reaches the wall.
+    //    (The old 0.15 poked ~10px above the head, so the stop happened a
+    //    whole tile early -- the "stopped earlier from other directions" bug.)
+    //  - BOX_INSET_X (0.28) -> the visible body sides. Horizontal approaches
+    //    stop at the body's edge instead of the transparent arm/hair margin.
+    //    (The old 0.20 extended ~10px past the shoulders on each side.)
+    private static final double BOX_INSET_X = 0.28;
+    private static final double BOX_INSET_TOP = 0.25;
     private static final double BOX_INSET_BOTTOM = 0.29;
 
     /**

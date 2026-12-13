@@ -13,3 +13,5 @@ Prompt: Game works. Now, create game map. Put walls here and there.
 Put walls here and there. However, the wall collision logic was still off.
 
 Prompt: Put less walls. Also, change game map every level if you dont already change
+
+Prompt: There is something wrong with the  collision logic. When you approach a wall form top, it works. However, when you approach from other dirctions, it stops you earlier. Why is that and fix it.
