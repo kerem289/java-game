@@ -596,8 +596,12 @@ class GamePanel extends JPanel {
         if (map == null) {
             return false;
         }
+        // Use the player's own art-measured insets so the box hugs its visible
+        // body (see AnimatedSprite.getCollisionInsets).
+        double[] ins = player.getCollisionInsets();
         return map.isBodyBlocked(player.getX(), player.getY(),
-                player.getScaledWidth(), player.getScaledHeight());
+                player.getScaledWidth(), player.getScaledHeight(),
+                ins[0], ins[1], ins[2], ins[3]);
     }
 
     /*

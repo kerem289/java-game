@@ -363,10 +363,16 @@ class GameMap {
         return blocked[row][col];
     }
 
-    // Insets (fractions of the sprite size) applied when building a sprite's
-    // collision box. Every edge of the box must line up with the VISIBLE body
-    // of the art, otherwise the character stops at a different distance from
-    // the wall depending on which direction it approaches from.
+    // Default insets (fractions of the sprite size) used when building a
+    // sprite's collision box. Every edge of the box must line up with the
+    // VISIBLE body of the art, otherwise the character stops at a different
+    // distance from the wall depending on which direction it approaches from.
+    //
+    // NOTE: the player and enemies no longer use these constants -- each sprite
+    // measures its own opaque art via AnimatedSprite.getCollisionInsets() and
+    // passes per-sprite values to the isBodyBlocked overload. These defaults
+    // only remain for findSpawn(), which positions spawns from a raw height
+    // without a live sprite to measure.
     //
     // The Tiny Swords frames carry transparent bands around the body. Measuring
     // the opaque pixels of every frame used in-game (Warrior/Archer/RedWarrior
@@ -413,10 +419,28 @@ class GameMap {
      *         box extends outside the map bounds).
      */
     public boolean isBodyBlocked(double spriteX, double spriteY, double w, double h) {
-        double left = spriteX + Math.max(1.0, w * BOX_INSET_X);
-        double right = spriteX + w - Math.max(1.0, w * BOX_INSET_X);
-        double top = spriteY + Math.max(1.0, h * BOX_INSET_TOP);
-        double bottom = spriteY + h - Math.max(1.0, h * BOX_INSET_BOTTOM); // the visible feet
+        return isBodyBlocked(spriteX, spriteY, w, h,
+                BOX_INSET_X, BOX_INSET_TOP, BOX_INSET_X, BOX_INSET_BOTTOM);
+    }
+
+    /**
+     * Sprite-specific overload: the collision box is inset by the caller's own
+     * art measurements ({@link AnimatedSprite#getCollisionInsets()}), so each
+     * character's box hugs its visible body instead of assuming every sprite
+     * shares the warrior-style framing.
+     *
+     * @param insetLeft   Fraction of the width trimmed off the box's left edge.
+     * @param insetTop    Fraction of the height trimmed off the box's top edge.
+     * @param insetRight  Fraction of the width trimmed off the box's right edge.
+     * @param insetBottom Fraction of the height trimmed off the box's bottom edge.
+     */
+    public boolean isBodyBlocked(double spriteX, double spriteY, double w, double h,
+                                  double insetLeft, double insetTop,
+                                  double insetRight, double insetBottom) {
+        double left = spriteX + Math.max(1.0, w * insetLeft);
+        double right = spriteX + w - Math.max(1.0, w * insetRight);
+        double top = spriteY + Math.max(1.0, h * insetTop);
+        double bottom = spriteY + h - Math.max(1.0, h * insetBottom); // the visible feet
 
         // Scan every tile the box touches. The tiny epsilon keeps a box that
         // merely touches a tile edge (0px overlap) from counting against that tile.

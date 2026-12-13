@@ -403,6 +403,94 @@ class AnimatedSprite implements Sprite {
         return new Rectangle((int) x + bb[0], (int) y + bb[1], bb[2], bb[3]);
     }
 
+    // Cached per-sprite collision insets, see getCollisionInsets().
+    private double[] collisionInsets;
+
+    /**
+     * Compute this sprite's collision-box insets from its OWN art, as fractions
+     * of the frame size: {left, top, right, bottom}.
+     *
+     * <p>Every character in the game uses a different sprite sheet (the player's
+     * warrior, the lancer, the red warrior, the black archer...), and their
+     * visible bodies sit at different offsets inside the padded frame. A single
+     * global inset set therefore fits one character and misaligns the others
+     * (e.g. the lancer's head starts ~15% down the frame, its body ends ~62%
+     * down, while the warrior's are ~25% and ~71%). Measuring each sprite's
+     * opaque pixels the same way {@link #getBodyRectangle()} does guarantees the
+     * collision box hugs the visible body for every character, so walls stop
+     * each of them at the same visible distance from all four directions.
+     *
+     * <p>The scan unions all frames of the "idle" animation with those of the
+     * "run" animation (if one is configured). Attack frames are deliberately
+     * excluded: their outstretched arms would inflate the box. Including the
+     * run frames matters because characters walk around in that pose, and some
+     * sheets (e.g. the lancer) shift their body several pixels left/right or
+     * lift a foot between run frames; a box measured from idle alone lets the
+     * visible body poke outside it mid-stride, so the character visibly clips
+     * into walls and rocks while moving. The union keeps the box constant
+     * across the walk cycle while still containing the body in every frame.
+     * The result is cached, so the pixel scan happens exactly once per sprite.
+     *
+     * @return A double[4] of {left, top, right, bottom} fractions in [0, 0.5].
+     */
+    public double[] getCollisionInsets() {
+        if (collisionInsets != null) {
+            return collisionInsets;
+        }
+        BufferedImage[] frames = animations.get("idle");
+        if (frames == null || frames.length == 0) {
+            // No "idle" set (unusual): fall back to the first loaded animation.
+            frames = animations.values().iterator().next();
+        }
+        // Also union the run cycle: it is the pose actually walked around in,
+        // and its feet/body shift must stay inside the box (see javadoc).
+        BufferedImage[] runFrames = animations.get(runAnimation);
+        // Shared union accumulator {left, top, right, bottom}; both scan loops
+        // fold into it via unionFrameBounds.
+        double[] acc = new double[]{1, 1, 0, 0};
+        boolean found = unionFrameBounds(frames, acc)
+                | unionFrameBounds(runFrames, acc);
+        double l = acc[0], t = acc[1], r = acc[2], b = acc[3];
+        if (!found) {
+            // Degenerate frame: keep a modest default box rather than the full
+            // padded frame, so a blank sprite doesn't become a giant wall.
+            l = 0.20;
+            t = 0.15;
+            r = 0.30;
+            b = 0.30;
+        }
+        collisionInsets = new double[]{l, t, r, b};
+        return collisionInsets;
+    }
+
+    /**
+     * Folds the opaque bounds of every frame in the given animation into the
+     * running inset union {@code acc} = {left, top, right, bottom}. Returns
+     * true if any usable frame was found. All frames of one animation share
+     * the sheet's square geometry, so the first frame's size is the denominator
+     * for every fraction in that animation.
+     */
+    private boolean unionFrameBounds(BufferedImage[] frames, double[] acc) {
+        boolean found = false;
+        if (frames == null || frames.length == 0) {
+            return false;
+        }
+        int fw = frames[0].getWidth();
+        int fh = frames[0].getHeight();
+        for (BufferedImage img : frames) {
+            int[] bb = computeOpaqueBounds(img); // {minX, minY, w, h}
+            if (bb[2] <= 0 || bb[3] <= 0) {
+                continue;
+            }
+            acc[0] = Math.min(acc[0], bb[0] / (double) fw);
+            acc[1] = Math.min(acc[1], bb[1] / (double) fh);
+            acc[2] = Math.max(acc[2], 1.0 - (bb[0] + bb[2]) / (double) fw);
+            acc[3] = Math.max(acc[3], 1.0 - (bb[1] + bb[3]) / (double) fh);
+            found = true;
+        }
+        return found;
+    }
+
     /**
      * Scan a frame image and return {minX, minY, width, height} of its opaque
      * pixels (alpha > 32, to ignore faint anti-aliasing fringes). Falls back to

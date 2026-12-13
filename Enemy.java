@@ -531,7 +531,12 @@ class Enemy extends AnimatedSprite {
     }
 
     private double getFeetY() {
-        return getY() + getScaledHeight() * 0.71; // 1 - BOX_INSET_BOTTOM (0.29)
+        // Visible feet = the bottom of this sprite's own collision box, i.e.
+        // 1 - bottomInset of ITS art (was a hardcoded 0.71 = the warrior's
+        // value, which put the lancer's pathfinding anchor ~10px below its
+        // actual feet and made it route into tiles it could never stand on).
+        double[] ins = getCollisionInsets();
+        return getY() + getScaledHeight() * (1.0 - ins[3]);
     }
 
     /**
@@ -606,6 +611,14 @@ class Enemy extends AnimatedSprite {
         return false;
     }
     
+        // Fraction of the frame trimmed OFF each measured collision inset to
+        // make the enemy's wall box slightly SMALLER than its visible body
+        // (0.03 of 112px ≈ 3.4px per side). Enemies are passive chasers, so a
+        // touch-tighter box reads better: they no longer stop a half-body's
+        // width away from a wall, and a thin body (the lancer) can still slip
+        // past a wall corner that its full art frame would snag on.
+        private static final double BOX_SHRINK_FRACTION = 0.03;
+
         /**
          * True if any part of this enemy's body stands on a blocked tile in the
          * world map. Delegating to GameMap.isBodyBlocked tests the sprite's full
@@ -619,7 +632,18 @@ class Enemy extends AnimatedSprite {
             if (map == null) {
                 return false;
             }
+            // Use this enemy's own art-measured insets (union of idle + run
+            // frames, so the box contains the body in every walking pose).
+            // Each inset is then enlarged by BOX_SHRINK_FRACTION, which shrinks
+            // the tested box on all four sides: in isBodyBlocked a larger inset
+            // pushes an edge inward. The player keeps the full measured box;
+            // only enemies get the tighter footprint.
+            double[] ins = getCollisionInsets();
             return map.isBodyBlocked(getX(), getY(),
-                    getScaledWidth(), getScaledHeight());
+                    getScaledWidth(), getScaledHeight(),
+                    ins[0] + BOX_SHRINK_FRACTION,
+                    ins[1] + BOX_SHRINK_FRACTION,
+                    ins[2] + BOX_SHRINK_FRACTION,
+                    ins[3] + BOX_SHRINK_FRACTION);
         }
     }
