@@ -185,6 +185,8 @@ class Enemy extends AnimatedSprite {
     public void resetToSpawn() {
         setPosition(spawnX, spawnY);
         setDirection(1);
+        faceDir = 1;
+        faceDirTicks = 0;
         setMoving(false);
         path = null;
         destKey = -1;
@@ -352,6 +354,43 @@ class Enemy extends AnimatedSprite {
      * @param dist   Center-to-center distance (must be > 0).
      * @param sign   +1 to approach, -1 to retreat.
      */
+    // --- Facing hysteresis ---
+    // AnimatedSprite.move() flips the sprite's facing based on the sign of the
+    // horizontal velocity every tick. When the player weaves left and right
+    // near an enemy, the waypoint (and therefore vx) flips sign tick-to-tick,
+    // so the enemy visibly flaps back and forth even though it never
+    // actually reverses course. updateFacing() only lets the facing change
+    // once the new horizontal direction has persisted for
+    // FACE_HYSTERESIS_TICKS consecutive ticks; a sub-threshold vx keeps the
+    // previous facing. Movement itself is untouched - only the visual
+    // facing is smoothed. Ranged enemies are excluded entirely because the
+    // archer branch already steers their facing toward the target.
+    private static final int FACE_HYSTERESIS_TICKS = 3;
+    private static final double FACE_DEADBAND = 0.05;
+    private int faceDir = 1;
+    private int faceDirTicks = 0;
+
+    private void updateFacing(double vx) {
+        int desired;
+        if (vx > FACE_DEADBAND) {
+            desired = 1;
+        } else if (vx < -FACE_DEADBAND) {
+            desired = -1;
+        } else {
+            desired = faceDir; // too small to matter; keep current facing
+        }
+        if (desired != faceDir) {
+            faceDirTicks++;
+            if (faceDirTicks >= FACE_HYSTERESIS_TICKS) {
+                faceDir = desired;
+                faceDirTicks = 0;
+            }
+        } else {
+            faceDirTicks = 0;
+        }
+        setDirection(faceDir);
+    }
+
     private void stepToward(double dx, double dy, double dist, int sign) {
         double len = (dist == 0) ? 1 : dist;
         double vx = (dx / len) * speed * sign;
@@ -366,6 +405,11 @@ class Enemy extends AnimatedSprite {
         move(0, vy);
         if (blocked() && !wasBlocked) {
             setPosition(getX(), beforeY);
+        }
+        // Override the per-tick facing flip done by move() above with the
+        // hysteresis-smoothed facing (melee enemies only).
+        if (!isRanged()) {
+            updateFacing(vx);
         }
         // If the enemy ends up wedged inside a wall (e.g. the map was
         // regenerated while it was far away), shove it toward the nearest
