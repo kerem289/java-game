@@ -136,15 +136,6 @@ class GamePanel extends JPanel {
     private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER, VICTORY }
     private GameState state = GameState.TITLE;
 
-    // Background music: a single track (menu.wav) loops for the entire game,
-    // from the title screen through gameplay to the end screens.
-    private final MusicPlayer musicPlayer = new MusicPlayer();
-
-    // Starts the single soundtrack if it is not already playing.
-    private void updateMusic(GameState s) {
-        musicPlayer.play("menu");
-    }
-
     // Name of the game, shown large at the top of the title screen.
     private static final String GAME_NAME = "The Courageous Shall Survive";
 
@@ -296,19 +287,14 @@ class GamePanel extends JPanel {
             }
             repaint();
         }).start();
-
-        // Start the single soundtrack immediately.
-        updateMusic(state);
     }
 
-    // Central point for state changes: keeps the single soundtrack running
-    // across all screens.
+    // Central point for state changes.
     private void setState(GameState s) {
         if (s == state) {
             return;
         }
         state = s;
-        updateMusic(s);
     }
 
     // Transition from the title screen into gameplay. Clears any held keys so a
