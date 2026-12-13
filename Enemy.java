@@ -433,20 +433,28 @@ class Enemy extends AnimatedSprite {
         int sr = open[0];
         int sc = open[1];
 
-        boolean destValid = fc >= 1 && fc < cols - 1 && fr >= 1 && fr < rows - 1
-                && !map.isTileBlocked(fr, fc);
+        // Snap the destination to the nearest walkable tile to the player's
+        // feet so the route always ends where the enemy can actually stand.
+        // The player's raw feet tile may be a building or border tile that
+        // the BFS cannot route into; falling back to a straight line there
+        // made the enemy lunge into walls when the player hugged one.
+        int[] dest = map.nearestOpen(fr, fc);
+        int dr = dest[0];
+        int dc = dest[1];
 
-        if (!destValid) {
+        // Already on the goal tile: no route needed, head straight for the
+        // player (they are within one tile of each other).
+        if (sr == dr && sc == dc) {
             path = null;
             destKey = -1;
             return new double[]{tx, ty};
         }
 
-        int key = fr * cols + fc;
+        int key = dr * cols + dc;
         boolean reached = path != null && pathIndex < path.length && path[pathIndex] == key;
         if (!reached && (path == null || pathIndex >= path.length
                 || key != destKey || pathTicks >= PATH_REPLAN_TICKS)) {
-            path = bfsPath(cols, rows, sr, sc, fr, fc);
+            path = bfsPath(cols, rows, sr, sc, dr, dc);
             pathIndex = 0;
             destKey = (path != null) ? key : -1;
             pathTicks = 0;
@@ -455,15 +463,37 @@ class Enemy extends AnimatedSprite {
         }
 
         if (path != null && pathIndex < path.length) {
-            int idx = path[pathIndex];
-            int wc = idx % cols;
-            int wr = idx / cols;
-            // Advance past any waypoint we've already walked through (e.g. the
-            // player stepped around us faster than the repel distance).
-            while (pathIndex < path.length && path[pathIndex] == sc * cols + sr) {
-                pathIndex++;
+            // Advance past every waypoint the enemy has effectively reached:
+            // either its feet stand on that tile, or it is within a small
+            // radius of the tile center. The radius adds hysteresis — when
+            // the enemy is wedged at a corner, its feet tile can flip back
+            // and forth across a boundary, which used to make the target
+            // flip between two consecutive waypoints (the "turn back and
+            // forth" loop). Counting a waypoint as passed while the enemy is
+            // still near its center stops that oscillation. The radius must
+            // stay under 0.5*TILE so an unreached next waypoint (always
+            // >= 0.5 tiles away) is never skipped.
+            final double passRadius = 0.40 * GameMap.TILE;
+            double efX = getFeetX();
+            double efY = getFeetY();
+            while (pathIndex < path.length) {
+                int idx = path[pathIndex];
+                if (idx == sc * cols + sr) {
+                    pathIndex++;
+                    continue;
+                }
+                double wx = (idx % cols + 0.5) * GameMap.TILE;
+                double wy = (idx / cols + 0.5) * GameMap.TILE;
+                if (Math.hypot(wx - efX, wy - efY) <= passRadius) {
+                    pathIndex++;
+                    continue;
+                }
+                break;
             }
             if (pathIndex < path.length) {
+                int idx = path[pathIndex];
+                int wc = idx % cols;
+                int wr = idx / cols;
                 return new double[]{(wc + 0.5) * GameMap.TILE,
                                     (wr + 0.5) * GameMap.TILE};
             }
@@ -611,13 +641,31 @@ class Enemy extends AnimatedSprite {
         return false;
     }
     
-        // Fraction of the frame trimmed OFF each measured collision inset to
-        // make the enemy's wall box slightly SMALLER than its visible body
-        // (0.03 of 112px ≈ 3.4px per side). Enemies are passive chasers, so a
-        // touch-tighter box reads better: they no longer stop a half-body's
-        // width away from a wall, and a thin body (the lancer) can still slip
-        // past a wall corner that its full art frame would snag on.
-        private static final double BOX_SHRINK_FRACTION = 0.03;
+        // Default fraction of the frame trimmed OFF each measured collision
+        // inset to make the enemy's wall box SMALLER than its visible body.
+        // 0.10 of 112px ≈ 11px per side, leaving a body box of roughly
+        // 0.20-0.24 of the frame (≈ 17x27px for a 112px-tall enemy). The full
+        // art box was ≈ 32x43px, which left under 3px of clearance in a
+        // one-tile (48px) corridor, so enemies snagged on the far wall of the
+        // gap they were routing through. This box clears any single-tile-wide
+        // opening with room to spare while still hugging walls closely enough
+        // to look natural (enemies are passive chasers, so the loose visual
+        // overlap at corners is not noticeable). Per-enemy overrides are set
+        // via setBoxShrink (the lancer uses a tighter box since its thin body
+        // fits through even narrower spots).
+        private static final double BOX_SHRINK_FRACTION = 0.10;
+        private double boxShrink = BOX_SHRINK_FRACTION;
+
+        /**
+         * Overrides how much of this enemy's frame is trimmed off when testing
+         * wall collision. Larger values give a smaller box, so the enemy can
+         * slip through tighter gaps (and snags less on wall corners).
+         *
+         * @param fraction extra inset fraction, added on top of the art insets.
+         */
+        public void setBoxShrink(double fraction) {
+            this.boxShrink = fraction;
+        }
 
         /**
          * True if any part of this enemy's body stands on a blocked tile in the
@@ -634,16 +682,16 @@ class Enemy extends AnimatedSprite {
             }
             // Use this enemy's own art-measured insets (union of idle + run
             // frames, so the box contains the body in every walking pose).
-            // Each inset is then enlarged by BOX_SHRINK_FRACTION, which shrinks
+            // Each inset is then enlarged by boxShrink, which shrinks
             // the tested box on all four sides: in isBodyBlocked a larger inset
             // pushes an edge inward. The player keeps the full measured box;
             // only enemies get the tighter footprint.
             double[] ins = getCollisionInsets();
             return map.isBodyBlocked(getX(), getY(),
                     getScaledWidth(), getScaledHeight(),
-                    ins[0] + BOX_SHRINK_FRACTION,
-                    ins[1] + BOX_SHRINK_FRACTION,
-                    ins[2] + BOX_SHRINK_FRACTION,
-                    ins[3] + BOX_SHRINK_FRACTION);
+                    ins[0] + boxShrink,
+                    ins[1] + boxShrink,
+                    ins[2] + boxShrink,
+                    ins[3] + boxShrink);
         }
     }
