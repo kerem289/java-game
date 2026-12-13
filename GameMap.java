@@ -239,6 +239,38 @@ class GameMap {
         }
     }
 
+    /**
+     * Spiral out from (startRow, startCol) and return the nearest tile that is
+     * strictly inside the water border and not blocked. The border tiles are
+     * always treated as off-limits so callers never receive a route that runs
+     * along the map edge.
+     *
+     * @param startRow Row to spiral out from.
+     * @param startCol Column to spiral out from.
+     * @return int[]{row, col} of the nearest walkable tile, or the start tile
+     *         itself if none was found (defensive fallback).
+     */
+    public int[] nearestOpen(int startRow, int startCol) {
+        for (int radius = 0; radius < Math.max(cols, rows); radius++) {
+            for (int dr = -radius; dr <= radius; dr++) {
+                for (int dc = -radius; dc <= radius; dc++) {
+                    if (Math.max(Math.abs(dr), Math.abs(dc)) != radius) {
+                        continue;
+                    }
+                    int r = startRow + dr;
+                    int c = startCol + dc;
+                    if (r <= 0 || r >= rows - 1 || c <= 0 || c >= cols - 1) {
+                        continue;
+                    }
+                    if (!blocked[r][c]) {
+                        return new int[]{r, c};
+                    }
+                }
+            }
+        }
+        return new int[]{startRow, startCol};
+    }
+
     // Mark tiles inside an axis-aligned ellipse as blocked/unblocked.
     private void fillEllipse(int cx, int cy, int rx, int ry, boolean val) {
         for (int r = cy - ry; r <= cy + ry; r++) {
@@ -290,6 +322,35 @@ class GameMap {
     }
 
     /**
+     * @return The number of tile columns in the world.
+     */
+    public int getTileCols() {
+        return cols;
+    }
+
+    /**
+     * @return The number of tile rows in the world.
+     */
+    public int getTileRows() {
+        return rows;
+    }
+
+    /**
+     * True if the given tile is blocked (non-walkable). Out-of-bounds tiles are
+     * treated as blocked.
+     *
+     * @param row Tile row.
+     * @param col Tile column.
+     * @return Whether that tile blocks movement.
+     */
+    public boolean isTileBlocked(int row, int col) {
+        if (col < 0 || col >= cols || row < 0 || row >= rows) {
+            return true;
+        }
+        return blocked[row][col];
+    }
+
+    /**
      * @return True if a world point lies on a blocked (non-walkable) tile or outside
      *         the map bounds.
      */
@@ -312,19 +373,24 @@ class GameMap {
     // at 96px: top ~24-26%, bottom ~29%, sides ~28-30%) gives the values below.
     //
     // Each inset therefore corresponds to one approach direction:
+    // IMPORTANT: a LARGER inset shrinks the box and lets the character get
+    // CLOSER to the wall before being stopped; a smaller inset does the
+    // opposite.
+    //
     //  - BOX_INSET_BOTTOM (0.29) -> the visible feet line. A character moving
     //    DOWN into a wall ("approaching from the top") is stopped exactly at
-    //    the wall's base. Without it the box would extend ~28px below the feet
-    //    and stop a full tile too early.
-    //  - BOX_INSET_TOP (0.25) -> the top of the visible head. A character
-    //    moving UP into a wall is stopped when its head reaches the wall.
-    //    (The old 0.15 poked ~10px above the head, so the stop happened a
-    //    whole tile early -- the "stopped earlier from other directions" bug.)
-    //  - BOX_INSET_X (0.28) -> the visible body sides. Horizontal approaches
-    //    stop at the body's edge instead of the transparent arm/hair margin.
-    //    (The old 0.20 extended ~10px past the shoulders on each side.)
-    private static final double BOX_INSET_X = 0.28;
-    private static final double BOX_INSET_TOP = 0.25;
+    //    the wall's base. This is the reference feel.
+    //  - BOX_INSET_TOP (0.27) -> slightly inside the visible head margin
+    //    (~0.24-0.26). A character moving UP into a wall ("approaching from
+    //    the bottom") gets a bit closer to the wall than the top-down
+    //    reference. The head is narrow, so the few pixels of visible overlap
+    //    are not noticeable.
+    //  - BOX_INSET_X (0.30) -> slightly inside the visible body-side margins
+    //    (~0.27-0.32). Horizontal approaches (left or right into a wall) let
+    //    the character hug the wall tighter than the top-down reference; the
+    //    overlap is at most a few pixels on the shoulders.
+    private static final double BOX_INSET_X = 0.30;
+    private static final double BOX_INSET_TOP = 0.27;
     private static final double BOX_INSET_BOTTOM = 0.29;
 
     /**

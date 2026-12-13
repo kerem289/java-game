@@ -186,6 +186,8 @@ class Enemy extends AnimatedSprite {
         setPosition(spawnX, spawnY);
         setDirection(1);
         setMoving(false);
+        path = null;
+        destKey = -1;
         rangeTicks = 0;
         cooldown = 0;
         attackTick = 0;
@@ -243,6 +245,10 @@ class Enemy extends AnimatedSprite {
         double dy = ty - cy;
         double dist = Math.hypot(dx, dy);
 
+        // The target's visible-body rectangle (used for both the ranged
+        // waypoint and the melee reach check below).
+        java.awt.Rectangle targetBody = target.getBodyRectangle();
+
         // Ranged enemies use the kiting band instead of closing in to melee:
         // close from far away, retreat when cornered close, and stand still to
         // draw and loose an arrow while holding bow distance. They always face
@@ -252,7 +258,12 @@ class Enemy extends AnimatedSprite {
                 setDirection(dx > 0 ? 1 : -1);
             }
             if (dist > chaseRange) {
-               stepToward(dx, dy, dist, +1);
+               double feetX = (targetBody != null)
+                        ? targetBody.x + targetBody.width / 2 : tx;
+               double feetY = (targetBody != null)
+                        ? targetBody.y + targetBody.height : ty;
+               double[] wp = waypointToward(tx, ty, feetX, feetY);
+               stepToward(wp[0] - cx, wp[1] - cy, Math.hypot(wp[0] - cx, wp[1] - cy), +1);
             } else if (dist < backoffRange) {
                stepToward(dx, dy, dist, -1);
             } else {
@@ -280,7 +291,6 @@ class Enemy extends AnimatedSprite {
         // Note: the frame centers (tx/ty) above must NOT be used here; the
         // padded sprite frame center is offset from the opaque body center
         // (e.g. empty ground below the feet), which caused whiffed swings.
-        java.awt.Rectangle targetBody = target.getBodyRectangle();
         java.awt.Rectangle reach = getAttackReachBox(target);
         boolean inReach = false;
         if (reach != null && targetBody != null) {
@@ -289,9 +299,19 @@ class Enemy extends AnimatedSprite {
         }
 
         if (dist > attackRange || !inReach) {
-            // Chase: normalized direction * speed, facing set by move().
-            // Also drop any accumulated lock-on so brief range clips don't trigger.
-            stepToward(dx, dy, dist, +1);
+            // Chase: head toward the next waypoint on the BFS route to the
+            // target's feet tile, so walls are walked AROUND instead of being
+            // pushed against. If no route exists (target standing on a blocked
+            // tile), fall back to a straight line. Also drop any accumulated
+            // lock-on so brief range clips don't trigger.
+            double feetX = (targetBody != null)
+                    ? targetBody.x + targetBody.width / 2 : tx;
+            double feetY = (targetBody != null)
+                    ? targetBody.y + targetBody.height : ty;
+            double[] wp = waypointToward(tx, ty, feetX, feetY);
+            double wdx = wp[0] - cx;
+            double wdy = wp[1] - cy;
+            stepToward(wdx, wdy, Math.hypot(wdx, wdy), +1);
         } else {
             // In reach: stand still and tick the lock-on counter.
             setMoving(false);
@@ -347,8 +367,171 @@ class Enemy extends AnimatedSprite {
         if (blocked() && !wasBlocked) {
             setPosition(getX(), beforeY);
         }
+        // If the enemy ends up wedged inside a wall (e.g. the map was
+        // regenerated while it was far away), shove it toward the nearest
+        // open tile so it can escape instead of freezing forever.
+        if (map != null && blocked()) {
+            int[] open = map.nearestOpen((int) Math.floor(getFeetY() / GameMap.TILE),
+                                         (int) Math.floor(getFeetX() / GameMap.TILE));
+            double ox = (open[1] + 0.5) * GameMap.TILE - getFeetX();
+            double oy = (open[0] + 0.5) * GameMap.TILE - getFeetY();
+            double ol = Math.hypot(ox, oy);
+            if (ol > 0.001) {
+                move(ox / ol, 0);
+                if (blocked()) {
+                    setPosition(beforeX, getY());
+                }
+                move(0, oy / ol);
+                if (blocked()) {
+                    setPosition(getX(), beforeY);
+                }
+            }
+        }
         setMoving(true);
         rangeTicks = 0;
+    }
+
+    // --- Pathfinding state ---
+    // Shortest walkable-tile route to the destination, as tile indices
+    // (row * TILE_COLS + col), excluding the enemy's current tile.
+    private int[] path = null;
+    private int pathIndex = 0;
+    private int destKey = -1;
+    private int pathTicks = 0;
+
+    // Re-plan budget: recompute the route when the destination tile changes,
+    // when the current waypoint is reached, or at most every ~0.5s (30 ticks)
+    // so the enemy tracks a moving player without pathfinding every tick.
+    private static final int PATH_REPLAN_TICKS = 30;
+
+    /**
+     * Computes the waypoint the enemy should head toward this tick: the next
+     * tile along a BFS shortest path around obstacles, or the target's feet
+     * directly when no route exists (or the enemy is already on top of it).
+     *
+     * @param tx Target center x in world pixels.
+     * @param ty Target center y in world pixels.
+     * @param feetX Target feet x (body center bottom).
+     * @param feetY Target feet y.
+     * @return A double[2] world-space waypoint {x, y}.
+     */
+    private double[] waypointToward(double tx, double ty, double feetX, double feetY) {
+        GameMap map = this.map;
+        if (map == null) {
+            return new double[]{tx, ty};
+        }
+        int cols = map.getTileCols();
+        int rows = map.getTileRows();
+        int fc = (int) Math.floor(feetX / GameMap.TILE);
+        int fr = (int) Math.floor(feetY / GameMap.TILE);
+
+        // The route must start on a walkable tile. If the enemy is wedged into
+        // a wall (e.g. the map was regenerated while it was far away), spiral
+        // to the nearest open tile so BFS still finds a way out.
+        int[] open = map.nearestOpen((int) Math.floor(getFeetY() / GameMap.TILE),
+                                     (int) Math.floor(getFeetX() / GameMap.TILE));
+        int sr = open[0];
+        int sc = open[1];
+
+        boolean destValid = fc >= 1 && fc < cols - 1 && fr >= 1 && fr < rows - 1
+                && !map.isTileBlocked(fr, fc);
+
+        if (!destValid) {
+            path = null;
+            destKey = -1;
+            return new double[]{tx, ty};
+        }
+
+        int key = fr * cols + fc;
+        boolean reached = path != null && pathIndex < path.length && path[pathIndex] == key;
+        if (!reached && (path == null || pathIndex >= path.length
+                || key != destKey || pathTicks >= PATH_REPLAN_TICKS)) {
+            path = bfsPath(cols, rows, sr, sc, fr, fc);
+            pathIndex = 0;
+            destKey = (path != null) ? key : -1;
+            pathTicks = 0;
+        } else {
+            pathTicks++;
+        }
+
+        if (path != null && pathIndex < path.length) {
+            int idx = path[pathIndex];
+            int wc = idx % cols;
+            int wr = idx / cols;
+            // Advance past any waypoint we've already walked through (e.g. the
+            // player stepped around us faster than the repel distance).
+            while (pathIndex < path.length && path[pathIndex] == sc * cols + sr) {
+                pathIndex++;
+            }
+            if (pathIndex < path.length) {
+                return new double[]{(wc + 0.5) * GameMap.TILE,
+                                    (wr + 0.5) * GameMap.TILE};
+            }
+        }
+        return new double[]{tx, ty};
+    }
+
+    // BFS (4-directional) over the walkable tiles from the enemy's feet tile to
+    // the destination tile. Returns the route excluding the start tile, or null
+    // when the destination is unreachable. The map is small (< ~25x18 tiles), so
+    // plain BFS with an int queue is plenty fast for per-tick AI.
+    private int[] bfsPath(int cols, int rows, int sr, int sc, int gr, int gc) {
+        if (map.isTileBlocked(sr, sc) || map.isTileBlocked(gr, gc)) {
+            return null;
+        }
+        int n = cols * rows;
+        int[] parent = new int[n];
+        java.util.Arrays.fill(parent, -1);
+        int[] queue = new int[n];
+        int head = 0, tail = 0;
+        int start = sr * cols + sc;
+        int goal = gr * cols + gc;
+        parent[start] = start;
+        queue[tail++] = start;
+        int[] DR = {-1, 1, 0, 0};
+        int[] DC = {0, 0, -1, 1};
+        while (head < tail) {
+            int cur = queue[head++];
+            int cr = cur / cols;
+            int cc = cur % cols;
+            for (int d = 0; d < 4; d++) {
+                int nr = cr + DR[d];
+                int nc = cc + DC[d];
+                if (nr < 1 || nr >= rows - 1 || nc < 1 || nc >= cols - 1) {
+                    continue; // never route through the water border
+                }
+                int ni = nr * cols + nc;
+                if (parent[ni] != -1 || map.isTileBlocked(nr, nc)) {
+                    continue;
+                }
+                parent[ni] = cur;
+                if (ni == goal) {
+                    // Reconstruct the route (excluding the start tile).
+                    int len = 0;
+                    for (int t = ni; t != start; t = parent[t]) {
+                        len++;
+                    }
+                    int[] route = new int[len];
+                    for (int t = ni, i = len - 1; i >= 0; i--, t = parent[t]) {
+                        route[i] = t;
+                    }
+                    return route;
+                }
+                queue[tail++] = ni;
+            }
+        }
+        return null; // unreachable
+    }
+
+    // World-space feet point (center-x, box-bottom) — matches the convention
+    // GameMap.findSpawn uses, so pathfinding routes around the same footprint
+    // the collision system tests.
+    private double getFeetX() {
+        return getX() + getScaledWidth() / 2.0;
+    }
+
+    private double getFeetY() {
+        return getY() + getScaledHeight() * 0.71; // 1 - BOX_INSET_BOTTOM (0.29)
     }
 
     /**
