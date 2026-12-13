@@ -122,9 +122,6 @@ class GamePanel extends JPanel {
     // Using a queued flag avoids auto-repeat when K is held down.
     private boolean attackQueued = false;
 
-    // Toggle debug visualization of the active hitbox rectangle.
-    private boolean showHitbox = true;
-
     // Player health: starts at 3, game over at 0.
     private int playerHealth = 3;
     private static final int MAX_HEALTH = 3;
@@ -139,15 +136,13 @@ class GamePanel extends JPanel {
     private enum GameState { TITLE, PLAYING, LEVEL_CLEAR, GAME_OVER, VICTORY }
     private GameState state = GameState.TITLE;
 
-    // Background music: menu.wav loops on the title / game-over / victory
-    // screens, game.wav loops while the run is in progress. Only one track
-    // is ever audible at a time.
+    // Background music: a single track (menu.wav) loops for the entire game,
+    // from the title screen through gameplay to the end screens.
     private final MusicPlayer musicPlayer = new MusicPlayer();
 
-    // Starts the music appropriate for the given state (menu vs. game).
+    // Starts the single soundtrack if it is not already playing.
     private void updateMusic(GameState s) {
-        boolean inGame = (s == GameState.PLAYING || s == GameState.LEVEL_CLEAR);
-        musicPlayer.play(inGame ? "game" : "menu");
+        musicPlayer.play("menu");
     }
 
     // Name of the game, shown large at the top of the title screen.
@@ -166,7 +161,7 @@ class GamePanel extends JPanel {
         setBackground(color);
 
         // Track WASD (and arrow keys) presses for continuous movement.
-        // K triggers a one-shot attack; H toggles hitbox debug overlay.
+        // K triggers a one-shot attack; H skips to the next level.
         addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
@@ -175,7 +170,8 @@ class GamePanel extends JPanel {
                 // On the title screen, Enter or Space starts the game and swallows
                 // the press so it does not leak into gameplay input.
                 if (state == GameState.TITLE) {
-                    if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
+                    if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE
+                            || code == KeyEvent.VK_H) {
                         startGame();
                     }
                     return;
@@ -197,7 +193,7 @@ class GamePanel extends JPanel {
                     if (code == KeyEvent.VK_K) {
                         attackQueued = true;
                     } else if (code == KeyEvent.VK_H) {
-                        showHitbox = !showHitbox;
+                        skipLevel();
                     } else if (code == KeyEvent.VK_Q) {
                         switchCharacter();
                     }
@@ -285,21 +281,28 @@ class GamePanel extends JPanel {
                 bannerTicks--;
                 if (bannerTicks <= 0) {
                     level++;
+                    // Each level starts on a freshly regenerated map (done in
+                    // place so the enemies' collision references stay valid).
+                    // The field layout may change under the player's feet, so
+                    // everyone is returned to the (constant) base spawn first.
+                    if (map != null) {
+                        map.regenerate(level);
+                    }
+                    resetPlayersToBase();
                     spawnWave(level);
+                    updateCamera();
                     setState(GameState.PLAYING);
                 }
             }
             repaint();
         }).start();
 
-        // The panel opens on the title screen, so start the menu music
-        // immediately.
+        // Start the single soundtrack immediately.
         updateMusic(state);
     }
 
-    // Central point for state changes: swaps the background music whenever the
-    // screen kind changes (menu music vs. game music), so the two tracks are
-    // never audible at the same time.
+    // Central point for state changes: keeps the single soundtrack running
+    // across all screens.
     private void setState(GameState s) {
         if (s == state) {
             return;
@@ -349,6 +352,10 @@ class GamePanel extends JPanel {
         allEnemies.clear();
         arrows.clear();
         level = 1;
+        // A new run begins on a fresh level-1 map.
+        if (map != null) {
+            map.regenerate(1);
+        }
         spawnWave(level);
 
         // Recenter the camera on the reset player.
@@ -447,6 +454,24 @@ class GamePanel extends JPanel {
     // map's collision grid constrains movement.
     public void setMap(GameMap m) {
         this.map = m;
+    }
+
+    // Park the active player (and the alternate, if it exists) back at the base
+    // spawn and clear any movement/attack state. Used when the map is regenerated
+    // under their feet, since their previous position may now be blocked.
+    private void resetPlayersToBase() {
+        if (player != null) {
+            player.setPosition(playerSpawnX, playerSpawnY);
+            player.setDirection(1);
+            player.setMoving(false);
+            player.resetAnimationState();
+        }
+        if (altPlayer != null && altPlayer != player) {
+            altPlayer.setPosition(playerSpawnX, playerSpawnY);
+            altPlayer.setDirection(1);
+            altPlayer.setMoving(false);
+            altPlayer.resetAnimationState();
+        }
     }
 
     // Method to add sprites to the game panel
@@ -571,8 +596,12 @@ class GamePanel extends JPanel {
         if (map == null) {
             return false;
         }
+        // Use the player's own art-measured insets so the box hugs its visible
+        // body (see AnimatedSprite.getCollisionInsets).
+        double[] ins = player.getCollisionInsets();
         return map.isBodyBlocked(player.getX(), player.getY(),
-                player.getScaledWidth(), player.getScaledHeight());
+                player.getScaledWidth(), player.getScaledHeight(),
+                ins[0], ins[1], ins[2], ins[3]);
     }
 
     /*
@@ -637,12 +666,6 @@ class GamePanel extends JPanel {
         player.setPosition(newX, newY);
     }
 
-    /*
-     * Combat resolution each tick:
-     * - Player attack hitbox kills enemies in a single blow.
-     * - Enemy attack (body overlap while attacking) damages the player by 1 heart.
-     * - Invincibility frames prevent rapid multi-hits.
-     */
     /*
      * Advance every arrow in flight and resolve hits. An arrow dies when its
      * lifetime expires (it has traveled its full distance), when it leaves the
@@ -723,21 +746,26 @@ class GamePanel extends JPanel {
             invincibilityTicks--;
         }
 
-        // Player attacks: check if the player's hitbox intersects any enemy's body.
-        // Ranged characters (the archer) deal damage via their flying arrows
-        // (resolved in updateArrows), so their attack animation carries no
-        // body-attached hitbox and is skipped here.
-        if (player != null && player.isAttacking() && !player.isRanged()) {
-            Rectangle playerHit = player.getCurrentHitbox();
-            if (playerHit != null) {
+        // Player melee attack: during the active swing frames (2-3 of the
+        // one-shot "attack" animation), enemies whose visible body lies in
+        // front of the player are killed. The reach box is computed on the fly
+        // from the player's body and facing direction and is NEVER drawn.
+        if (player != null && player.isAttacking() && !player.isRanged()
+                && (player.getCurrentFrame() == 2 || player.getCurrentFrame() == 3)) {
+            Rectangle pBody = player.getBodyRectangle();
+            if (pBody != null) {
+                // Sword reach in front of the body.
+                final int REACH = 56;
+                int reachX = (player.getDirection() == 1)
+                        ? pBody.x + pBody.width - 8
+                        : pBody.x - REACH + 8;
+                Rectangle playerReach = new Rectangle(
+                        reachX, pBody.y - 8, REACH, pBody.height + 16);
                 Iterator<Enemy> it = enemies.iterator();
                 while (it.hasNext()) {
                     Enemy en = it.next();
-                    // Tight opaque-body rectangle in world space, so a swing
-                    // only kills the enemy when it truly overlaps the visible
-                    // body (not the padded sprite frame above/below it).
                     Rectangle enemyBody = en.getBodyRectangle();
-                    if (enemyBody != null && playerHit.intersects(enemyBody)) {
+                    if (enemyBody != null && playerReach.intersects(enemyBody)) {
                         // Single blow kills the enemy.
                         it.remove();
                         sprites.remove(en);
@@ -891,20 +919,6 @@ class GamePanel extends JPanel {
             a.draw(world);
         }
 
-        // Debug overlay: draw the active attack hitbox for the current frame.
-        if (showHitbox && player != null && player.isAttacking()) {
-            Rectangle hb = player.getCurrentHitbox();
-            if (hb != null) {
-                // Translucent red fill to show the damage region
-                world.setColor(new Color(255, 0, 0, 70));
-                world.fill(hb);
-                // Solid red border
-                world.setColor(Color.RED);
-                world.setStroke(new BasicStroke(2f));
-                world.draw(hb);
-            }
-        }
-
         world.dispose();
 
         // HUD in screen space (not affected by camera).
@@ -919,6 +933,32 @@ class GamePanel extends JPanel {
     private void levelCleared() {
         bannerTicks = BANNER_DURATION;
         setState(GameState.LEVEL_CLEAR);
+    }
+
+    /*
+     * H key: skip the current level. All remaining enemies and arrows are
+     * removed, and the run advances immediately: the level-clear banner runs
+     * (or, on the final level, the game is won right away). While the banner
+     * is already showing, H just ends the countdown so the next level loads
+     * instantly.
+     */
+    private void skipLevel() {
+        if (state == GameState.LEVEL_CLEAR) {
+            bannerTicks = 0;
+            return;
+        }
+        if (state != GameState.PLAYING) {
+            return;
+        }
+        while (!enemies.isEmpty()) {
+            Enemy en = enemies.remove(0);
+            sprites.remove(en);
+            deadEnemies.add(en);
+        }
+        arrows.clear();
+        // Let the main timer resolve the advance: it detects the empty wave
+        // and either shows the level-clear banner or ends the run with
+        // VICTORY on the final level.
     }
 
     /*
@@ -1127,7 +1167,7 @@ class GamePanel extends JPanel {
                 "  Move   -  W A S D  /  Arrow Keys",
                 "  Attack -  K",
                 "  Swap   -  Q (warrior <-> archer)",
-                "  Hitbox -  H (toggle debug overlay)",
+                "  Skip   -  H (skip to next level)",
         };
         int ctrlStartY = (int) (h * 0.46);
         int lineH = cf.getHeight() + 4;

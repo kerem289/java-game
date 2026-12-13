@@ -24,10 +24,6 @@ class AnimatedSprite implements Sprite {
     private final Map<String, BufferedImage[]> animations = new LinkedHashMap<>();
     // Mirror of the above, pre-flipped horizontally, so facing-left is a cheap 1:1 blit
     private final Map<String, BufferedImage[]> flippedAnimations = new LinkedHashMap<>();
-    // Source-frame dimensions (before scaling), used for hitbox calculations
-    private final Map<String, int[]> sourceFrameSizes = new LinkedHashMap<>();
-    // Per-animation hitboxes: animName -> (frameIndex -> {x, y, w, h} in SOURCE frame space)
-    private final Map<String, Map<Integer, int[]>> hitboxes = new LinkedHashMap<>();
     // Which animation keys should NOT loop (e.g. one-shot attacks)
     private final Set<String> nonLooping = new HashSet<>();
     // Cache of per-frame opaque-body bounds in the coordinates of the actual
@@ -123,7 +119,6 @@ class AnimatedSprite implements Sprite {
             frames[i] = scaledFrame;
         }
         animations.put(name, frames);
-        sourceFrameSizes.put(name, new int[]{srcFrameWidth, srcFrameHeight});
 
         // Pre-flip each frame horizontally (mirror) so left-facing movement is a
         // plain 1:1 blit at draw time, removing the per-frame translate+scale transform.
@@ -173,23 +168,6 @@ class AnimatedSprite implements Sprite {
         } else if (!moving && idleAnimation != null && animations.containsKey(idleAnimation)) {
             setAnimation(idleAnimation);
         }
-    }
-
-    /**
-     * Record a hitbox for a specific frame of a named animation. Coordinates are
-     * expressed in the frame's SOURCE pixel space (before scaling / flipping).
-     *
-     * @param animName  The animation this hitbox belongs to.
-     * @param frameIndex Which frame the hitbox applies to.
-     * @param x         Left offset within the source frame.
-     * @param y         Top offset within the source frame.
-     * @param width     Width within the source frame.
-     * @param height    Height within the source frame.
-     */
-    public void addHitbox(String animName, int frameIndex,
-                          int x, int y, int width, int height) {
-        hitboxes.computeIfAbsent(animName, k -> new LinkedHashMap<>())
-                .put(frameIndex, new int[]{x, y, width, height});
     }
 
     /**
@@ -390,50 +368,6 @@ class AnimatedSprite implements Sprite {
     }
 
     /**
-     * Compute the world-space hitbox for the current animation frame, accounting
-     * for the sprite's position, scale, and direction (horizontal flip).
-     *
-     * @return The current Rectangle hitbox in panel coordinates, or null if the
-     *         current animation / frame has no hitbox recorded.
-     */
-    public Rectangle getCurrentHitbox() {
-        Map<Integer, int[]> perFrame = hitboxes.get(currentAnimation);
-        if (perFrame == null) {
-            return null;
-        }
-        int[] src = perFrame.get(currentFrame);
-        if (src == null) {
-            return null;
-        }
-
-        // Use the recorded SOURCE frame width (frames themselves are pre-scaled now)
-        // so the horizontal-flip mirroring is computed in source coordinate space.
-        int[] srcSize = sourceFrameSizes.get(currentAnimation);
-        int sourceFrameW = (srcSize != null) ? srcSize[0]
-                : animations.get(currentAnimation)[0].getWidth();
-        double sx = src[0];
-        double sy = src[1];
-        double sw = src[2];
-        double sh = src[3];
-
-        // Apply scaling.
-        double drawX = this.x + sx * scale;
-        double drawY = this.y + sy * scale;
-        double drawW = sw * scale;
-        double drawH = sh * scale;
-
-        // If the sprite is flipped horizontally, mirror the hitbox X around the
-        // sprite's centerline so it lands on the sword side.
-        if (direction == -1) {
-            double flippedXInSprite = (sourceFrameW - sx - sw) * scale;
-            drawX = this.x + flippedXInSprite;
-        }
-
-        return new Rectangle((int) drawX, (int) drawY,
-                (int) Math.max(1, drawW), (int) Math.max(1, drawH));
-    }
-
-    /**
      * Compute the tight world-space body rectangle of the character currently
      * displayed: the bounding box of all opaque (non-transparent) pixels of the
      * active frame, translated to the sprite's world position. Sprite sheets pad
@@ -467,6 +401,94 @@ class AnimatedSprite implements Sprite {
             bodyBounds.put(key, bb);
         }
         return new Rectangle((int) x + bb[0], (int) y + bb[1], bb[2], bb[3]);
+    }
+
+    // Cached per-sprite collision insets, see getCollisionInsets().
+    private double[] collisionInsets;
+
+    /**
+     * Compute this sprite's collision-box insets from its OWN art, as fractions
+     * of the frame size: {left, top, right, bottom}.
+     *
+     * <p>Every character in the game uses a different sprite sheet (the player's
+     * warrior, the lancer, the red warrior, the black archer...), and their
+     * visible bodies sit at different offsets inside the padded frame. A single
+     * global inset set therefore fits one character and misaligns the others
+     * (e.g. the lancer's head starts ~15% down the frame, its body ends ~62%
+     * down, while the warrior's are ~25% and ~71%). Measuring each sprite's
+     * opaque pixels the same way {@link #getBodyRectangle()} does guarantees the
+     * collision box hugs the visible body for every character, so walls stop
+     * each of them at the same visible distance from all four directions.
+     *
+     * <p>The scan unions all frames of the "idle" animation with those of the
+     * "run" animation (if one is configured). Attack frames are deliberately
+     * excluded: their outstretched arms would inflate the box. Including the
+     * run frames matters because characters walk around in that pose, and some
+     * sheets (e.g. the lancer) shift their body several pixels left/right or
+     * lift a foot between run frames; a box measured from idle alone lets the
+     * visible body poke outside it mid-stride, so the character visibly clips
+     * into walls and rocks while moving. The union keeps the box constant
+     * across the walk cycle while still containing the body in every frame.
+     * The result is cached, so the pixel scan happens exactly once per sprite.
+     *
+     * @return A double[4] of {left, top, right, bottom} fractions in [0, 0.5].
+     */
+    public double[] getCollisionInsets() {
+        if (collisionInsets != null) {
+            return collisionInsets;
+        }
+        BufferedImage[] frames = animations.get("idle");
+        if (frames == null || frames.length == 0) {
+            // No "idle" set (unusual): fall back to the first loaded animation.
+            frames = animations.values().iterator().next();
+        }
+        // Also union the run cycle: it is the pose actually walked around in,
+        // and its feet/body shift must stay inside the box (see javadoc).
+        BufferedImage[] runFrames = animations.get(runAnimation);
+        // Shared union accumulator {left, top, right, bottom}; both scan loops
+        // fold into it via unionFrameBounds.
+        double[] acc = new double[]{1, 1, 0, 0};
+        boolean found = unionFrameBounds(frames, acc)
+                | unionFrameBounds(runFrames, acc);
+        double l = acc[0], t = acc[1], r = acc[2], b = acc[3];
+        if (!found) {
+            // Degenerate frame: keep a modest default box rather than the full
+            // padded frame, so a blank sprite doesn't become a giant wall.
+            l = 0.20;
+            t = 0.15;
+            r = 0.30;
+            b = 0.30;
+        }
+        collisionInsets = new double[]{l, t, r, b};
+        return collisionInsets;
+    }
+
+    /**
+     * Folds the opaque bounds of every frame in the given animation into the
+     * running inset union {@code acc} = {left, top, right, bottom}. Returns
+     * true if any usable frame was found. All frames of one animation share
+     * the sheet's square geometry, so the first frame's size is the denominator
+     * for every fraction in that animation.
+     */
+    private boolean unionFrameBounds(BufferedImage[] frames, double[] acc) {
+        boolean found = false;
+        if (frames == null || frames.length == 0) {
+            return false;
+        }
+        int fw = frames[0].getWidth();
+        int fh = frames[0].getHeight();
+        for (BufferedImage img : frames) {
+            int[] bb = computeOpaqueBounds(img); // {minX, minY, w, h}
+            if (bb[2] <= 0 || bb[3] <= 0) {
+                continue;
+            }
+            acc[0] = Math.min(acc[0], bb[0] / (double) fw);
+            acc[1] = Math.min(acc[1], bb[1] / (double) fh);
+            acc[2] = Math.max(acc[2], 1.0 - (bb[0] + bb[2]) / (double) fw);
+            acc[3] = Math.max(acc[3], 1.0 - (bb[1] + bb[3]) / (double) fh);
+            found = true;
+        }
+        return found;
     }
 
     /**

@@ -185,7 +185,11 @@ class Enemy extends AnimatedSprite {
     public void resetToSpawn() {
         setPosition(spawnX, spawnY);
         setDirection(1);
+        faceDir = 1;
+        faceDirTicks = 0;
         setMoving(false);
+        path = null;
+        destKey = -1;
         rangeTicks = 0;
         cooldown = 0;
         attackTick = 0;
@@ -243,6 +247,10 @@ class Enemy extends AnimatedSprite {
         double dy = ty - cy;
         double dist = Math.hypot(dx, dy);
 
+        // The target's visible-body rectangle (used for both the ranged
+        // waypoint and the melee reach check below).
+        java.awt.Rectangle targetBody = target.getBodyRectangle();
+
         // Ranged enemies use the kiting band instead of closing in to melee:
         // close from far away, retreat when cornered close, and stand still to
         // draw and loose an arrow while holding bow distance. They always face
@@ -252,7 +260,12 @@ class Enemy extends AnimatedSprite {
                 setDirection(dx > 0 ? 1 : -1);
             }
             if (dist > chaseRange) {
-               stepToward(dx, dy, dist, +1);
+               double feetX = (targetBody != null)
+                        ? targetBody.x + targetBody.width / 2 : tx;
+               double feetY = (targetBody != null)
+                        ? targetBody.y + targetBody.height : ty;
+               double[] wp = waypointToward(tx, ty, feetX, feetY);
+               stepToward(wp[0] - cx, wp[1] - cy, Math.hypot(wp[0] - cx, wp[1] - cy), +1);
             } else if (dist < backoffRange) {
                stepToward(dx, dy, dist, -1);
             } else {
@@ -280,7 +293,6 @@ class Enemy extends AnimatedSprite {
         // Note: the frame centers (tx/ty) above must NOT be used here; the
         // padded sprite frame center is offset from the opaque body center
         // (e.g. empty ground below the feet), which caused whiffed swings.
-        java.awt.Rectangle targetBody = target.getBodyRectangle();
         java.awt.Rectangle reach = getAttackReachBox(target);
         boolean inReach = false;
         if (reach != null && targetBody != null) {
@@ -289,9 +301,19 @@ class Enemy extends AnimatedSprite {
         }
 
         if (dist > attackRange || !inReach) {
-            // Chase: normalized direction * speed, facing set by move().
-            // Also drop any accumulated lock-on so brief range clips don't trigger.
-            stepToward(dx, dy, dist, +1);
+            // Chase: head toward the next waypoint on the BFS route to the
+            // target's feet tile, so walls are walked AROUND instead of being
+            // pushed against. If no route exists (target standing on a blocked
+            // tile), fall back to a straight line. Also drop any accumulated
+            // lock-on so brief range clips don't trigger.
+            double feetX = (targetBody != null)
+                    ? targetBody.x + targetBody.width / 2 : tx;
+            double feetY = (targetBody != null)
+                    ? targetBody.y + targetBody.height : ty;
+            double[] wp = waypointToward(tx, ty, feetX, feetY);
+            double wdx = wp[0] - cx;
+            double wdy = wp[1] - cy;
+            stepToward(wdx, wdy, Math.hypot(wdx, wdy), +1);
         } else {
             // In reach: stand still and tick the lock-on counter.
             setMoving(false);
@@ -332,6 +354,43 @@ class Enemy extends AnimatedSprite {
      * @param dist   Center-to-center distance (must be > 0).
      * @param sign   +1 to approach, -1 to retreat.
      */
+    // --- Facing hysteresis ---
+    // AnimatedSprite.move() flips the sprite's facing based on the sign of the
+    // horizontal velocity every tick. When the player weaves left and right
+    // near an enemy, the waypoint (and therefore vx) flips sign tick-to-tick,
+    // so the enemy visibly flaps back and forth even though it never
+    // actually reverses course. updateFacing() only lets the facing change
+    // once the new horizontal direction has persisted for
+    // FACE_HYSTERESIS_TICKS consecutive ticks; a sub-threshold vx keeps the
+    // previous facing. Movement itself is untouched - only the visual
+    // facing is smoothed. Ranged enemies are excluded entirely because the
+    // archer branch already steers their facing toward the target.
+    private static final int FACE_HYSTERESIS_TICKS = 3;
+    private static final double FACE_DEADBAND = 0.05;
+    private int faceDir = 1;
+    private int faceDirTicks = 0;
+
+    private void updateFacing(double vx) {
+        int desired;
+        if (vx > FACE_DEADBAND) {
+            desired = 1;
+        } else if (vx < -FACE_DEADBAND) {
+            desired = -1;
+        } else {
+            desired = faceDir; // too small to matter; keep current facing
+        }
+        if (desired != faceDir) {
+            faceDirTicks++;
+            if (faceDirTicks >= FACE_HYSTERESIS_TICKS) {
+                faceDir = desired;
+                faceDirTicks = 0;
+            }
+        } else {
+            faceDirTicks = 0;
+        }
+        setDirection(faceDir);
+    }
+
     private void stepToward(double dx, double dy, double dist, int sign) {
         double len = (dist == 0) ? 1 : dist;
         double vx = (dx / len) * speed * sign;
@@ -347,8 +406,211 @@ class Enemy extends AnimatedSprite {
         if (blocked() && !wasBlocked) {
             setPosition(getX(), beforeY);
         }
+        // Override the per-tick facing flip done by move() above with the
+        // hysteresis-smoothed facing (melee enemies only).
+        if (!isRanged()) {
+            updateFacing(vx);
+        }
+        // If the enemy ends up wedged inside a wall (e.g. the map was
+        // regenerated while it was far away), shove it toward the nearest
+        // open tile so it can escape instead of freezing forever.
+        if (map != null && blocked()) {
+            int[] open = map.nearestOpen((int) Math.floor(getFeetY() / GameMap.TILE),
+                                         (int) Math.floor(getFeetX() / GameMap.TILE));
+            double ox = (open[1] + 0.5) * GameMap.TILE - getFeetX();
+            double oy = (open[0] + 0.5) * GameMap.TILE - getFeetY();
+            double ol = Math.hypot(ox, oy);
+            if (ol > 0.001) {
+                move(ox / ol, 0);
+                if (blocked()) {
+                    setPosition(beforeX, getY());
+                }
+                move(0, oy / ol);
+                if (blocked()) {
+                    setPosition(getX(), beforeY);
+                }
+            }
+        }
         setMoving(true);
         rangeTicks = 0;
+    }
+
+    // --- Pathfinding state ---
+    // Shortest walkable-tile route to the destination, as tile indices
+    // (row * TILE_COLS + col), excluding the enemy's current tile.
+    private int[] path = null;
+    private int pathIndex = 0;
+    private int destKey = -1;
+    private int pathTicks = 0;
+
+    // Re-plan budget: recompute the route when the destination tile changes,
+    // when the current waypoint is reached, or at most every ~0.5s (30 ticks)
+    // so the enemy tracks a moving player without pathfinding every tick.
+    private static final int PATH_REPLAN_TICKS = 30;
+
+    /**
+     * Computes the waypoint the enemy should head toward this tick: the next
+     * tile along a BFS shortest path around obstacles, or the target's feet
+     * directly when no route exists (or the enemy is already on top of it).
+     *
+     * @param tx Target center x in world pixels.
+     * @param ty Target center y in world pixels.
+     * @param feetX Target feet x (body center bottom).
+     * @param feetY Target feet y.
+     * @return A double[2] world-space waypoint {x, y}.
+     */
+    private double[] waypointToward(double tx, double ty, double feetX, double feetY) {
+        GameMap map = this.map;
+        if (map == null) {
+            return new double[]{tx, ty};
+        }
+        int cols = map.getTileCols();
+        int rows = map.getTileRows();
+        int fc = (int) Math.floor(feetX / GameMap.TILE);
+        int fr = (int) Math.floor(feetY / GameMap.TILE);
+
+        // The route must start on a walkable tile. If the enemy is wedged into
+        // a wall (e.g. the map was regenerated while it was far away), spiral
+        // to the nearest open tile so BFS still finds a way out.
+        int[] open = map.nearestOpen((int) Math.floor(getFeetY() / GameMap.TILE),
+                                     (int) Math.floor(getFeetX() / GameMap.TILE));
+        int sr = open[0];
+        int sc = open[1];
+
+        // Snap the destination to the nearest walkable tile to the player's
+        // feet so the route always ends where the enemy can actually stand.
+        // The player's raw feet tile may be a building or border tile that
+        // the BFS cannot route into; falling back to a straight line there
+        // made the enemy lunge into walls when the player hugged one.
+        int[] dest = map.nearestOpen(fr, fc);
+        int dr = dest[0];
+        int dc = dest[1];
+
+        // Already on the goal tile: no route needed, head straight for the
+        // player (they are within one tile of each other).
+        if (sr == dr && sc == dc) {
+            path = null;
+            destKey = -1;
+            return new double[]{tx, ty};
+        }
+
+        int key = dr * cols + dc;
+        boolean reached = path != null && pathIndex < path.length && path[pathIndex] == key;
+        if (!reached && (path == null || pathIndex >= path.length
+                || key != destKey || pathTicks >= PATH_REPLAN_TICKS)) {
+            path = bfsPath(cols, rows, sr, sc, dr, dc);
+            pathIndex = 0;
+            destKey = (path != null) ? key : -1;
+            pathTicks = 0;
+        } else {
+            pathTicks++;
+        }
+
+        if (path != null && pathIndex < path.length) {
+            // Advance past every waypoint the enemy has effectively reached:
+            // either its feet stand on that tile, or it is within a small
+            // radius of the tile center. The radius adds hysteresis — when
+            // the enemy is wedged at a corner, its feet tile can flip back
+            // and forth across a boundary, which used to make the target
+            // flip between two consecutive waypoints (the "turn back and
+            // forth" loop). Counting a waypoint as passed while the enemy is
+            // still near its center stops that oscillation. The radius must
+            // stay under 0.5*TILE so an unreached next waypoint (always
+            // >= 0.5 tiles away) is never skipped.
+            final double passRadius = 0.40 * GameMap.TILE;
+            double efX = getFeetX();
+            double efY = getFeetY();
+            while (pathIndex < path.length) {
+                int idx = path[pathIndex];
+                if (idx == sc * cols + sr) {
+                    pathIndex++;
+                    continue;
+                }
+                double wx = (idx % cols + 0.5) * GameMap.TILE;
+                double wy = (idx / cols + 0.5) * GameMap.TILE;
+                if (Math.hypot(wx - efX, wy - efY) <= passRadius) {
+                    pathIndex++;
+                    continue;
+                }
+                break;
+            }
+            if (pathIndex < path.length) {
+                int idx = path[pathIndex];
+                int wc = idx % cols;
+                int wr = idx / cols;
+                return new double[]{(wc + 0.5) * GameMap.TILE,
+                                    (wr + 0.5) * GameMap.TILE};
+            }
+        }
+        return new double[]{tx, ty};
+    }
+
+    // BFS (4-directional) over the walkable tiles from the enemy's feet tile to
+    // the destination tile. Returns the route excluding the start tile, or null
+    // when the destination is unreachable. The map is small (< ~25x18 tiles), so
+    // plain BFS with an int queue is plenty fast for per-tick AI.
+    private int[] bfsPath(int cols, int rows, int sr, int sc, int gr, int gc) {
+        if (map.isTileBlocked(sr, sc) || map.isTileBlocked(gr, gc)) {
+            return null;
+        }
+        int n = cols * rows;
+        int[] parent = new int[n];
+        java.util.Arrays.fill(parent, -1);
+        int[] queue = new int[n];
+        int head = 0, tail = 0;
+        int start = sr * cols + sc;
+        int goal = gr * cols + gc;
+        parent[start] = start;
+        queue[tail++] = start;
+        int[] DR = {-1, 1, 0, 0};
+        int[] DC = {0, 0, -1, 1};
+        while (head < tail) {
+            int cur = queue[head++];
+            int cr = cur / cols;
+            int cc = cur % cols;
+            for (int d = 0; d < 4; d++) {
+                int nr = cr + DR[d];
+                int nc = cc + DC[d];
+                if (nr < 1 || nr >= rows - 1 || nc < 1 || nc >= cols - 1) {
+                    continue; // never route through the water border
+                }
+                int ni = nr * cols + nc;
+                if (parent[ni] != -1 || map.isTileBlocked(nr, nc)) {
+                    continue;
+                }
+                parent[ni] = cur;
+                if (ni == goal) {
+                    // Reconstruct the route (excluding the start tile).
+                    int len = 0;
+                    for (int t = ni; t != start; t = parent[t]) {
+                        len++;
+                    }
+                    int[] route = new int[len];
+                    for (int t = ni, i = len - 1; i >= 0; i--, t = parent[t]) {
+                        route[i] = t;
+                    }
+                    return route;
+                }
+                queue[tail++] = ni;
+            }
+        }
+        return null; // unreachable
+    }
+
+    // World-space feet point (center-x, box-bottom) — matches the convention
+    // GameMap.findSpawn uses, so pathfinding routes around the same footprint
+    // the collision system tests.
+    private double getFeetX() {
+        return getX() + getScaledWidth() / 2.0;
+    }
+
+    private double getFeetY() {
+        // Visible feet = the bottom of this sprite's own collision box, i.e.
+        // 1 - bottomInset of ITS art (was a hardcoded 0.71 = the warrior's
+        // value, which put the lancer's pathfinding anchor ~10px below its
+        // actual feet and made it route into tiles it could never stand on).
+        double[] ins = getCollisionInsets();
+        return getY() + getScaledHeight() * (1.0 - ins[3]);
     }
 
     /**
@@ -423,6 +685,32 @@ class Enemy extends AnimatedSprite {
         return false;
     }
     
+        // Default fraction of the frame trimmed OFF each measured collision
+        // inset to make the enemy's wall box SMALLER than its visible body.
+        // 0.10 of 112px ≈ 11px per side, leaving a body box of roughly
+        // 0.20-0.24 of the frame (≈ 17x27px for a 112px-tall enemy). The full
+        // art box was ≈ 32x43px, which left under 3px of clearance in a
+        // one-tile (48px) corridor, so enemies snagged on the far wall of the
+        // gap they were routing through. This box clears any single-tile-wide
+        // opening with room to spare while still hugging walls closely enough
+        // to look natural (enemies are passive chasers, so the loose visual
+        // overlap at corners is not noticeable). Per-enemy overrides are set
+        // via setBoxShrink (the lancer uses a tighter box since its thin body
+        // fits through even narrower spots).
+        private static final double BOX_SHRINK_FRACTION = 0.10;
+        private double boxShrink = BOX_SHRINK_FRACTION;
+
+        /**
+         * Overrides how much of this enemy's frame is trimmed off when testing
+         * wall collision. Larger values give a smaller box, so the enemy can
+         * slip through tighter gaps (and snags less on wall corners).
+         *
+         * @param fraction extra inset fraction, added on top of the art insets.
+         */
+        public void setBoxShrink(double fraction) {
+            this.boxShrink = fraction;
+        }
+
         /**
          * True if any part of this enemy's body stands on a blocked tile in the
          * world map. Delegating to GameMap.isBodyBlocked tests the sprite's full
@@ -436,7 +724,18 @@ class Enemy extends AnimatedSprite {
             if (map == null) {
                 return false;
             }
+            // Use this enemy's own art-measured insets (union of idle + run
+            // frames, so the box contains the body in every walking pose).
+            // Each inset is then enlarged by boxShrink, which shrinks
+            // the tested box on all four sides: in isBodyBlocked a larger inset
+            // pushes an edge inward. The player keeps the full measured box;
+            // only enemies get the tighter footprint.
+            double[] ins = getCollisionInsets();
             return map.isBodyBlocked(getX(), getY(),
-                    getScaledWidth(), getScaledHeight());
+                    getScaledWidth(), getScaledHeight(),
+                    ins[0] + boxShrink,
+                    ins[1] + boxShrink,
+                    ins[2] + boxShrink,
+                    ins[3] + boxShrink);
         }
     }
