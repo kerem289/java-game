@@ -122,9 +122,6 @@ class GamePanel extends JPanel {
     // Using a queued flag avoids auto-repeat when K is held down.
     private boolean attackQueued = false;
 
-    // Toggle debug visualization of the active hitbox rectangle.
-    private boolean showHitbox = true;
-
     // Player health: starts at 3, game over at 0.
     private int playerHealth = 3;
     private static final int MAX_HEALTH = 3;
@@ -666,12 +663,6 @@ class GamePanel extends JPanel {
     }
 
     /*
-     * Combat resolution each tick:
-     * - Player attack hitbox kills enemies in a single blow.
-     * - Enemy attack (body overlap while attacking) damages the player by 1 heart.
-     * - Invincibility frames prevent rapid multi-hits.
-     */
-    /*
      * Advance every arrow in flight and resolve hits. An arrow dies when its
      * lifetime expires (it has traveled its full distance), when it leaves the
      * world, or when it strikes an enemy (which kills the enemy on the spot).
@@ -751,21 +742,26 @@ class GamePanel extends JPanel {
             invincibilityTicks--;
         }
 
-        // Player attacks: check if the player's hitbox intersects any enemy's body.
-        // Ranged characters (the archer) deal damage via their flying arrows
-        // (resolved in updateArrows), so their attack animation carries no
-        // body-attached hitbox and is skipped here.
-        if (player != null && player.isAttacking() && !player.isRanged()) {
-            Rectangle playerHit = player.getCurrentHitbox();
-            if (playerHit != null) {
+        // Player melee attack: during the active swing frames (2-3 of the
+        // one-shot "attack" animation), enemies whose visible body lies in
+        // front of the player are killed. The reach box is computed on the fly
+        // from the player's body and facing direction and is NEVER drawn.
+        if (player != null && player.isAttacking() && !player.isRanged()
+                && (player.getCurrentFrame() == 2 || player.getCurrentFrame() == 3)) {
+            Rectangle pBody = player.getBodyRectangle();
+            if (pBody != null) {
+                // Sword reach in front of the body.
+                final int REACH = 56;
+                int reachX = (player.getDirection() == 1)
+                        ? pBody.x + pBody.width - 8
+                        : pBody.x - REACH + 8;
+                Rectangle playerReach = new Rectangle(
+                        reachX, pBody.y - 8, REACH, pBody.height + 16);
                 Iterator<Enemy> it = enemies.iterator();
                 while (it.hasNext()) {
                     Enemy en = it.next();
-                    // Tight opaque-body rectangle in world space, so a swing
-                    // only kills the enemy when it truly overlaps the visible
-                    // body (not the padded sprite frame above/below it).
                     Rectangle enemyBody = en.getBodyRectangle();
-                    if (enemyBody != null && playerHit.intersects(enemyBody)) {
+                    if (enemyBody != null && playerReach.intersects(enemyBody)) {
                         // Single blow kills the enemy.
                         it.remove();
                         sprites.remove(en);
@@ -917,20 +913,6 @@ class GamePanel extends JPanel {
         // Draw any arrows in flight, on top of the characters.
         for (Arrow a : arrows) {
             a.draw(world);
-        }
-
-        // Debug overlay: draw the active attack hitbox for the current frame.
-        if (showHitbox && player != null && player.isAttacking()) {
-            Rectangle hb = player.getCurrentHitbox();
-            if (hb != null) {
-                // Translucent red fill to show the damage region
-                world.setColor(new Color(255, 0, 0, 70));
-                world.fill(hb);
-                // Solid red border
-                world.setColor(Color.RED);
-                world.setStroke(new BasicStroke(2f));
-                world.draw(hb);
-            }
         }
 
         world.dispose();

@@ -67,13 +67,6 @@ public class Main {
             // Attack is a one-shot: it plays once and does NOT loop.
             player.setNonLooping("attack");
 
-            // Record the per-frame sword hitboxes for the attack animation.
-            // Coordinates are in the source frame's pixel space (192x192).
-            // Frames 0-1 are the windup (no hitbox); frames 2-3 are the active swing.
-            // The hitbox lives on the sword side (right of the sprite when facing right).
-            player.addHitbox("attack", 2, 96, 60, 90, 80);
-            player.addHitbox("attack", 3, 104, 72, 80, 64);
-
             // Register the player (drives WASD movement) and add it for drawing
             panel.setPlayer(player);
             panel.addSprite(player);

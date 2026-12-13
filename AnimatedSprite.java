@@ -24,10 +24,6 @@ class AnimatedSprite implements Sprite {
     private final Map<String, BufferedImage[]> animations = new LinkedHashMap<>();
     // Mirror of the above, pre-flipped horizontally, so facing-left is a cheap 1:1 blit
     private final Map<String, BufferedImage[]> flippedAnimations = new LinkedHashMap<>();
-    // Source-frame dimensions (before scaling), used for hitbox calculations
-    private final Map<String, int[]> sourceFrameSizes = new LinkedHashMap<>();
-    // Per-animation hitboxes: animName -> (frameIndex -> {x, y, w, h} in SOURCE frame space)
-    private final Map<String, Map<Integer, int[]>> hitboxes = new LinkedHashMap<>();
     // Which animation keys should NOT loop (e.g. one-shot attacks)
     private final Set<String> nonLooping = new HashSet<>();
     // Cache of per-frame opaque-body bounds in the coordinates of the actual
@@ -123,7 +119,6 @@ class AnimatedSprite implements Sprite {
             frames[i] = scaledFrame;
         }
         animations.put(name, frames);
-        sourceFrameSizes.put(name, new int[]{srcFrameWidth, srcFrameHeight});
 
         // Pre-flip each frame horizontally (mirror) so left-facing movement is a
         // plain 1:1 blit at draw time, removing the per-frame translate+scale transform.
@@ -173,23 +168,6 @@ class AnimatedSprite implements Sprite {
         } else if (!moving && idleAnimation != null && animations.containsKey(idleAnimation)) {
             setAnimation(idleAnimation);
         }
-    }
-
-    /**
-     * Record a hitbox for a specific frame of a named animation. Coordinates are
-     * expressed in the frame's SOURCE pixel space (before scaling / flipping).
-     *
-     * @param animName  The animation this hitbox belongs to.
-     * @param frameIndex Which frame the hitbox applies to.
-     * @param x         Left offset within the source frame.
-     * @param y         Top offset within the source frame.
-     * @param width     Width within the source frame.
-     * @param height    Height within the source frame.
-     */
-    public void addHitbox(String animName, int frameIndex,
-                          int x, int y, int width, int height) {
-        hitboxes.computeIfAbsent(animName, k -> new LinkedHashMap<>())
-                .put(frameIndex, new int[]{x, y, width, height});
     }
 
     /**
@@ -387,50 +365,6 @@ class AnimatedSprite implements Sprite {
         }
         // Frames are pre-scaled, so their actual height is the display height.
         return frames[0].getHeight();
-    }
-
-    /**
-     * Compute the world-space hitbox for the current animation frame, accounting
-     * for the sprite's position, scale, and direction (horizontal flip).
-     *
-     * @return The current Rectangle hitbox in panel coordinates, or null if the
-     *         current animation / frame has no hitbox recorded.
-     */
-    public Rectangle getCurrentHitbox() {
-        Map<Integer, int[]> perFrame = hitboxes.get(currentAnimation);
-        if (perFrame == null) {
-            return null;
-        }
-        int[] src = perFrame.get(currentFrame);
-        if (src == null) {
-            return null;
-        }
-
-        // Use the recorded SOURCE frame width (frames themselves are pre-scaled now)
-        // so the horizontal-flip mirroring is computed in source coordinate space.
-        int[] srcSize = sourceFrameSizes.get(currentAnimation);
-        int sourceFrameW = (srcSize != null) ? srcSize[0]
-                : animations.get(currentAnimation)[0].getWidth();
-        double sx = src[0];
-        double sy = src[1];
-        double sw = src[2];
-        double sh = src[3];
-
-        // Apply scaling.
-        double drawX = this.x + sx * scale;
-        double drawY = this.y + sy * scale;
-        double drawW = sw * scale;
-        double drawH = sh * scale;
-
-        // If the sprite is flipped horizontally, mirror the hitbox X around the
-        // sprite's centerline so it lands on the sword side.
-        if (direction == -1) {
-            double flippedXInSprite = (sourceFrameW - sx - sw) * scale;
-            drawX = this.x + flippedXInSprite;
-        }
-
-        return new Rectangle((int) drawX, (int) drawY,
-                (int) Math.max(1, drawW), (int) Math.max(1, drawH));
     }
 
     /**
