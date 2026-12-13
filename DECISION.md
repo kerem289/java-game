@@ -8,21 +8,21 @@ My added extra feature:     When you press q, your character switches between th
 |---|------|--------|
 | 1 | Tile map + player sprite renders | eyes |
 | 2 | WASD / arrow-key movement (camera follows) | eyes (focus trap lives here) |
-| 3 | Collision — walls and buildings block the player | test / run |
-| 4 | Lancer chases + player can be killed (lose) | eyes + run |
+| 3 | Collision walls and buildings block the player | test / run |
+| 4 | Lancer chases + player can be killed | eyes + run |
 | 5 | Victory after final wave + restart with Enter | run |
-| 6 | Second kind of enemy — Black Archer shoots arrows | test + eyes |
+| 6 | Second kind of enemy where a an Archer shoots arrows | test + eyes |
 | 7 | Title screen + level-cleared / wave status banners | eyes |
-| 8 | Levels 2 and 3 — waves scale, Red Warriors join | test / run |
+| 8 | Levels 2 and 3, waves scale, and new enemies join | test / run |
 | 9 | Attack animation + arrow flight and hit effects | eyes |
 | 10 | Twist, part 1: press Q to swap warrior -> archer | eyes + run |
 | 11 | Twist, part 2: press Q again to swap back, mid-game, keeping position and momentum | eyes + run |
 
 A TOUR FOR GRADER
 Requirements                            Where to see it
-Two kinds of opponents              |   Archers and Spear man
-Three kinds of things in the world  |   Walls block you, takedowns gets you to next level, 
-Three stages                        |   Press n to skip to next page
+Three kinds of opponents            |   Archer, Lancer, and Warrior
+Three kinds of things in the world  |   Walls block you, takedowns gets you to next level, k to attack enemy
+Three stages                        |   Press h to skip to next page
 Animation                           |   Each character has their own set own animations
 Twist                               |   By pressing q, you can switch your character between warrior and archer mid-game
 
@@ -42,7 +42,7 @@ Went Wrong: Qwen capability overestimation. Sent prompts more detailed and one b
 
 ### Entry 3 - step "character resizing, enemies, path manipulation"
 Prompt: Review the code. Then, introduce a game map. You can use assets that are present in current folders.
-Result: REJECTED. AI failed to produce an actual map. There are some houses here and there. Characters also moved on top of the assets
+Result: ACCEPTED. AI didn't 100% to produce a good map. There were some houses here and there. Characters also moved on top of the assets. Later fixed by prompting again.
 Verified by: ran Main.java
 Went Wrong: limited prompting. Later, with more detailed prompt, it managed to generate a decent game map but still required human touch to isFeetBlocked function to use multiple character points for blocking logic
 

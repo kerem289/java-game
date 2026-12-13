@@ -288,7 +288,7 @@ class Enemy extends AnimatedSprite {
         // inside the enemy's horizontal reach at the enemy's own body level.
         // This is the exact same point the damage check in GamePanel tests
         // (target body center vs. reach box), so a committed swing is
-        // guaranteed to land if the player does not move — and the enemy
+        // guaranteed to land if the player does not move - and the enemy
         // never swings at air when the player is above or below its reach.
         // Note: the frame centers (tx/ty) above must NOT be used here; the
         // padded sprite frame center is offset from the opaque body center
@@ -509,7 +509,7 @@ class Enemy extends AnimatedSprite {
         if (path != null && pathIndex < path.length) {
             // Advance past every waypoint the enemy has effectively reached:
             // either its feet stand on that tile, or it is within a small
-            // radius of the tile center. The radius adds hysteresis — when
+            // radius of the tile center. The radius adds hysteresis - when
             // the enemy is wedged at a corner, its feet tile can flip back
             // and forth across a boundary, which used to make the target
             // flip between two consecutive waypoints (the "turn back and
@@ -597,7 +597,7 @@ class Enemy extends AnimatedSprite {
         return null; // unreachable
     }
 
-    // World-space feet point (center-x, box-bottom) — matches the convention
+    // World-space feet point (center-x, box-bottom) - matches the convention
     // GameMap.findSpawn uses, so pathfinding routes around the same footprint
     // the collision system tests.
     private double getFeetX() {
@@ -620,7 +620,7 @@ class Enemy extends AnimatedSprite {
      *
      * <p>The box spans the enemy's own frame as well, so a target whose body
      * center is within {@link #attackRange} of the enemy's center is always
-     * inside — and because the enemy only swings when the center-to-center
+     * inside - and because the enemy only swings when the center-to-center
      * distance is at most {@link #attackRange}, a committed swing is
      * guaranteed to connect if the target does not move.
      *
@@ -687,9 +687,9 @@ class Enemy extends AnimatedSprite {
     
         // Default fraction of the frame trimmed OFF each measured collision
         // inset to make the enemy's wall box SMALLER than its visible body.
-        // 0.10 of 112px ≈ 11px per side, leaving a body box of roughly
-        // 0.20-0.24 of the frame (≈ 17x27px for a 112px-tall enemy). The full
-        // art box was ≈ 32x43px, which left under 3px of clearance in a
+        // 0.10 of 112px ~ 11px per side, leaving a body box of roughly
+        // 0.20-0.24 of the frame (~ 17x27px for a 112px-tall enemy). The full
+        // art box was ~ 32x43px, which left under 3px of clearance in a
         // one-tile (48px) corridor, so enemies snagged on the far wall of the
         // gap they were routing through. This box clears any single-tile-wide
         // opening with room to spare while still hugging walls closely enough
@@ -715,7 +715,7 @@ class Enemy extends AnimatedSprite {
          * True if any part of this enemy's body stands on a blocked tile in the
          * world map. Delegating to GameMap.isBodyBlocked tests the sprite's full
          * (inset) box against every tile it overlaps, so walls block the enemy from
-         * all four directions — including from below. Always false when no map is
+         * all four directions - including from below. Always false when no map is
          * installed.
          *
          * @return whether the current position is non-walkable.

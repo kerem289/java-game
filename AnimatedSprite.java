@@ -372,7 +372,7 @@ class AnimatedSprite implements Sprite {
      * displayed: the bounding box of all opaque (non-transparent) pixels of the
      * active frame, translated to the sprite's world position. Sprite sheets pad
      * the artwork inside a large square frame (e.g. empty ground below the feet),
-     * so the full frame is NOT a fair hitbox — using it lets attacks connect
+     * so the full frame is NOT a fair hitbox - using it lets attacks connect
      * "through" empty space above or below the visible body.
      *
      * The result is cached per animation/frame/facing, so the pixel scan happens

@@ -14,7 +14,7 @@ import java.io.IOException;
  * connects with a target standing above or below the shooter.
  *
  * The arrow artwork (a 64x64 image) is loaded once, pre-scaled, and pre-flipped
- * so each frame is a cheap 1:1 blit — same technique the sprites use.
+ * so each frame is a cheap 1:1 blit - same technique the sprites use.
  *
  * @author Purdue CS
  * @version December 11, 2026
@@ -87,7 +87,7 @@ class Arrow {
      * given target point (e.g. the center of the victim's body rectangle).
      * The arrow flies along the (normalized) vector from its spawn to the
      * target point, so it connects even when the target is in a different
-     * vertical lane — a purely horizontal flight would sail over/under it.
+     * vertical lane - a purely horizontal flight would sail over/under it.
      *
      * @param x        World-space x where the arrow spawns.
      * @param y        World-space y where the arrow spawns.

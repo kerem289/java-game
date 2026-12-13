@@ -150,7 +150,7 @@ public class Main {
                         map, x, y, ENEMY_HEIGHT, lSpeed, 72);
                 e.setSpeed(8);
                 // The lancer's thin body fits through tighter spots, so give it
-                // a smaller wall box than the default (0.10 -> 0.16 ≈ 18px
+                // a smaller wall box than the default (0.10 -> 0.16 ~ 18px
                 // trimmed per side instead of 11px).
                 e.setBoxShrink(0.16);
                 return e;
